@@ -1,0 +1,6 @@
+# FULL: ablation / reference numbers. Run sequentially with other services stopped.
+# Needs its own vector index: embedding dimension differs from LITE.
+name: full
+embedder_model: BAAI/bge-base-en-v1.5
+embedding_dim: 768
+reranker_model: BAAI/bge-reranker-base

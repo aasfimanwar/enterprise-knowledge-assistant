@@ -1,0 +1,62 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.11.32"
+
+jobs:
+  quality:
+    name: lint, types, tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install uv and Python 3.12
+        run: |
+          pip install --no-cache-dir "uv==${UV_VERSION}"
+          uv python install 3.12
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest
+
+  secrets:
+    name: secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  compose-smoke:
+    name: one-command start
+    runs-on: ubuntu-latest
+    needs: quality
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Validate compose file
+        run: docker compose --profile core config -q
+      - name: Build and start core profile
+        run: docker compose --profile core up -d --build --wait --wait-timeout 180
+      - name: Health check
+        run: curl -fsS http://127.0.0.1:8000/healthz
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --profile core logs --no-color
+      - name: Tear down
+        if: always()
+        run: docker compose --profile core down -v

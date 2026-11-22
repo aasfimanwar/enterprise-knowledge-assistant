@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+!.env.example
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+# Local data stores and model caches (never commit)
+data/*
+!data/.gitkeep
+*.sqlite3
+*.db
+.cache/
+.idea/
+.vscode/

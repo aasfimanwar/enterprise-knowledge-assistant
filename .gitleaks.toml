@@ -1,0 +1,3 @@
+# Extend the default ruleset; add allowlists here only with a written reason.
+[extend]
+useDefault = true

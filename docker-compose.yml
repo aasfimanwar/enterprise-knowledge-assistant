@@ -1,0 +1,50 @@
+# One-command start (Phase 0):  docker compose --profile core up --build --wait
+# Only start what the current phase needs. Memory caps below are enforced by
+# tests/unit/test_compose_guardrails.py against the ~3 GB WSL2 budget.
+name: eka
+
+services:
+  api:
+    profiles: ["core"]
+    build:
+      context: .
+    image: eka-api:dev
+    environment:
+      EKA_PROFILE: ${EKA_PROFILE:-lite}
+      EKA_LOG_LEVEL: ${EKA_LOG_LEVEL:-INFO}
+      EKA_REDIS_URL: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:8000:8000"
+    mem_limit: 1536m
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  redis:
+    profiles: ["core"]
+    # Redis Stack Server (search + vector modules) for the Phase 5 semantic cache.
+    # Unpinned for now; pin to a digest in Phase 5 once the exact version is validated.
+    image: redis/redis-stack-server:latest
+    ports:
+      - "127.0.0.1:6379:6379"
+    mem_limit: 512m
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  redis-data:
