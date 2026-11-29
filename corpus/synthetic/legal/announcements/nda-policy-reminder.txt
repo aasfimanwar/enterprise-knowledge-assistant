@@ -1,0 +1,18 @@
+From: Legal Team <legal@fernhill.example>
+
+To: All staff
+
+Date: 2025-06-01
+
+Subject: Reminder - Non-Disclosure Agreement Policy
+
+Hello all,
+
+A quick reminder of the key points from the Non-Disclosure Agreement Policy:
+
+- Nda term: 3 years from signature.
+- Nda default: one-way.
+- Nda turnaround: Within 3 working days.
+The full policy is on the intranet.
+
+Thanks, Legal Team

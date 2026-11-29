@@ -14,3 +14,48 @@ Fix: do not add an S3 service until Phase 6, and pick a replacement against stat
 Published Gemini free-tier request limits disagree across sources, and Google now shows them per
 project in the AI Studio console. Fix: the request-budget tracker reads limits from config
 instead of hard-coding them (ADR-005).
+
+## 2026-11-22: Windows Application Control blocked pre-commit hook environments
+
+`check-yaml` and `end-of-file-fixer` failed with WinError 4551 on the dev laptop and the commit was
+aborted. Fix: a local `scripts/check_yaml.py` hook using the PyYAML already in the project venv, and
+dropping `end-of-file-fixer`. Follow-up: `eka doctor` imports each native dependency and names any
+the OS blocks, and a `tools` container profile is the fallback (ADR-015).
+
+## 2026-11-23: The synthetic documents were too short to test chunking
+
+After the first generator run the median document was 66 words and none exceeded the 180-word
+chunk size, so every chunking strategy would have produced the same single chunk per document.
+Fix: five long department handbooks (527 to 1,122 words) that repeat the facts in chapters. Still
+only five documents exceed one chunk, so real long-document behaviour has to come from the public
+PDFs.
+
+## 2026-11-23: SimHash cannot separate duplicates from legitimate variants
+
+Planted copies sit at Hamming distance 1 to 9; UK versus US policies and current versus archived
+versions sit at 5 to 9. No document-level threshold separates them. At distance 3 the check has no
+false positives but finds 5 of 8 copies. Duplicates are recorded only; collapsing moves to chunk
+level at query time (ADR-012).
+
+## 2026-11-23: The header/footer stripper removes lines that differ only by digits
+
+A test with `Body 1 ... Body 5` on five pages lost its body lines, because lines are compared with
+digits masked and repeat on every page. That is the intended rule for "Page 3" footers, but it
+can remove genuine numbered lines in real PDFs. Guards: at least four pages and at least 40% of pages.
+To revisit on the NIST PDFs.
+
+## 2026-11-23: Byte-identical output needs stored zip members
+
+Compressed DOCX/PPTX bytes depend on the zlib build, which differs between Windows and Linux Python.
+Writers use stored (uncompressed) members and `corpus/synthetic/** -text` in `.gitattributes`, so
+the drift test passes on any platform.
+
+## 2026-11-29: Smart App Control blocks the venv; verification moved into containers
+
+Smart App Control (a Windows setting that cannot be turned back on once off) blocked the venv's
+launchers and then Python itself (os error 4551), so `pytest`, `ruff` and `mypy` could not run
+natively. Fix: `Dockerfile.verify` and a `verify` compose profile run the CI checks in Linux
+(ADR-016). Phase 1 was verified that way: 143 tests passed and the first LITE ingest took 40.5 s at
+a 387 MiB peak. Lesson: write "what a correct result looks like" before asking for a run. The
+`gina` query was described as returning nothing; it correctly returns the five documents a
+contractor may see and none of the restricted ones, which is what the leak tests assert.

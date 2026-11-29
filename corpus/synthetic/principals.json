@@ -1,0 +1,78 @@
+{
+  "users": {
+    "alice": {
+      "user_id": "alice",
+      "display_name": "Alice Morgan",
+      "role": "HR Manager",
+      "groups": [
+        "all-staff",
+        "hr",
+        "hr-managers"
+      ]
+    },
+    "bob": {
+      "user_id": "bob",
+      "display_name": "Bob Henshaw",
+      "role": "Software Engineer",
+      "groups": [
+        "all-staff",
+        "engineering"
+      ]
+    },
+    "carol": {
+      "user_id": "carol",
+      "display_name": "Carol Reyes",
+      "role": "Finance Analyst",
+      "groups": [
+        "all-staff",
+        "finance"
+      ]
+    },
+    "dave": {
+      "user_id": "dave",
+      "display_name": "Dave Okonkwo",
+      "role": "IT Administrator",
+      "groups": [
+        "all-staff",
+        "it",
+        "it-security"
+      ]
+    },
+    "erin": {
+      "user_id": "erin",
+      "display_name": "Erin Walsh",
+      "role": "Legal Counsel",
+      "groups": [
+        "all-staff",
+        "legal"
+      ]
+    },
+    "frank": {
+      "user_id": "frank",
+      "display_name": "Frank Duval",
+      "role": "Chief Financial Officer",
+      "groups": [
+        "all-staff",
+        "executives",
+        "finance"
+      ]
+    },
+    "gina": {
+      "user_id": "gina",
+      "display_name": "Gina Patel",
+      "role": "Contractor",
+      "groups": [
+        "contractors"
+      ]
+    },
+    "hugo": {
+      "user_id": "hugo",
+      "display_name": "Hugo Lindqvist",
+      "role": "Operations Manager",
+      "groups": [
+        "all-staff",
+        "operations"
+      ]
+    }
+  }
+}

@@ -1,0 +1,8 @@
+SECURITY INCIDENT REPORTING PROCEDURE: QUICK REFERENCE
+
+Item | Value
+Report window | Within 4 hours.
+Hotline ext | ext. 4455.
+Sev1 response | Within 17 minutes.
+Review window | Within 8 working days.
+Notify role | the Information Security Manager.

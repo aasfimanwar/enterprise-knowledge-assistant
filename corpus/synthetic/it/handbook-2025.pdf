@@ -1,0 +1,533 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R 10 0 R 12 0 R 14 0 R] /Count 5 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Length 2234 >>
+stream
+BT
+14 TL
+50 790 Td
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(IT Handbook 2025) Tj T*
+/F1 11 Tf
+(Version 2025.1 | Effective 2025-01-01 | Owner: IT | Applies to: UK employees) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(About this handbook) Tj T*
+/F1 11 Tf
+(This handbook brings together the IT policies that apply across Fernhill Systems Ltd. Each) Tj T*
+/F1 11 Tf
+(chapter repeats the current rules of one policy together with its frequently asked) Tj T*
+/F1 11 Tf
+(questions.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Chapter 1: Password and Authentication Policy) Tj T*
+/F1 11 Tf
+(This policy sets the minimum standards for passwords and sign-in on Fernhill systems.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(If something here is unclear, ask the owning team before acting on your own reading.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(The aim is to keep the rules fair, consistent and easy to follow.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Where a rule has exceptions, the exception process is described in the section it affects.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Records created under this policy are kept in line with the records retention schedule.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Passwords) Tj T*
+/F1 11 Tf
+(Passwords must be at least 14 characters long.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Passwords for standard accounts must be changed every 365 days.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Multi-factor authentication) Tj T*
+/F1 11 Tf
+(Multi-factor authentication is mandatory and must use an authenticator app; SMS codes are) Tj T*
+/F1 11 Tf
+(not accepted.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Lockout) Tj T*
+/F1 11 Tf
+(Accounts are locked after 5 failed attempts and must be reset through the Service Desk.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Password managers) Tj T*
+/F1 11 Tf
+(Employees should store passwords in the approved password manager, Bitwarden.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Frequently asked questions) Tj T*
+/F1 11 Tf
+(What is the minimum password length? At least 14 characters.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(How often must standard account passwords be changed? Every 365 days.) Tj T*
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 2274 >>
+stream
+BT
+14 TL
+50 790 Td
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Which multi-factor authentication method is required? an authenticator app.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(After how many failed sign-in attempts is an account locked? After 5 failed attempts.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Which password manager is approved for company use? Bitwarden.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Local arrangements agreed before this version took effect remain valid until they are) Tj T*
+/F1 11 Tf
+(reviewed.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Records created under this policy are kept in line with the records retention schedule.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(If something here is unclear, ask the owning team before acting on your own reading.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Chapter 2: Remote Access and VPN Standard) Tj T*
+/F1 11 Tf
+(This standard explains how employees and contractors connect to internal systems from) Tj T*
+/F1 11 Tf
+(outside the office.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Records created under this policy are kept in line with the records retention schedule.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Where a rule has exceptions, the exception process is described in the section it affects.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Changes to this policy are announced by email and recorded in the document history.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(The policy is written in plain language so that it can be applied without specialist) Tj T*
+/F1 11 Tf
+(knowledge.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Client) Tj T*
+/F1 11 Tf
+(Remote access to internal systems uses the FernLink VPN client.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Devices) Tj T*
+/F1 11 Tf
+(Each employee may register up to 3 devices for VPN access.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Sessions) Tj T*
+/F1 11 Tf
+(VPN sessions disconnect automatically after 11 hours and require a fresh sign-in.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Split tunnelling is disabled: all traffic from a connected device is routed through the) Tj T*
+/F1 11 Tf
+(company network.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Requests) Tj T*
+/F1 11 Tf
+(New VPN access requests are approved within 1 working days.) Tj T*
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+9 0 obj
+<< /Length 2214 >>
+stream
+BT
+14 TL
+50 790 Td
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Frequently asked questions) Tj T*
+/F1 11 Tf
+(Which VPN client is used for remote access? FernLink.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(How many devices can each employee register for VPN access? Up to 3 devices.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(After how long does a VPN session time out? After 11 hours.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Is split tunnelling allowed on the VPN? No, split tunnelling is disabled.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(How quickly are new VPN access requests approved? Within 1 working days.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(We review this policy every year with input from employees and managers.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Feedback from the last review helped shape the current wording.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(This guidance applies equally to permanent employees and, where stated, to contractors.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Chapter 3: Laptop Refresh and Replacement Standard) Tj T*
+/F1 11 Tf
+(This standard covers how company laptops are replaced, loaned and reported lost.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Changes to this policy are announced by email and recorded in the document history.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Local arrangements agreed before this version took effect remain valid until they are) Tj T*
+/F1 11 Tf
+(reviewed.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(If something here is unclear, ask the owning team before acting on your own reading.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(The policy is written in plain language so that it can be applied without specialist) Tj T*
+/F1 11 Tf
+(knowledge.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Refresh cycle) Tj T*
+/F1 11 Tf
+(Company laptops are replaced on a cycle of 4 years.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Loan devices) Tj T*
+/F1 11 Tf
+(A loan laptop can be issued for up to 5 working days while a device is repaired.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Replacements) Tj T*
+/F1 11 Tf
+(Replacement requests for damaged or lost laptops are fulfilled within 7 working days.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 9 0 R >>
+endobj
+11 0 obj
+<< /Length 2360 >>
+stream
+BT
+14 TL
+50 790 Td
+/F2 13 Tf
+(Specification) Tj T*
+/F1 11 Tf
+(The standard engineering laptop specification includes 32 GB of memory.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Lost devices) Tj T*
+/F1 11 Tf
+(Lost or stolen devices must be reported to the Service Desk within 2 hours.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Frequently asked questions) Tj T*
+/F1 11 Tf
+(How often are company laptops replaced? Every 4 years.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(How long can an employee keep a loan laptop during a repair? Up to 5 working days.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(How quickly are replacement laptops for damaged or lost devices fulfilled? Within 7) Tj T*
+/F1 11 Tf
+(working days.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(How much memory is in the standard engineering laptop? 32 GB.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(How quickly must a lost or stolen laptop be reported? Within 2 hours.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Colleagues who notice a problem with the policy are encouraged to tell the owning team.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Training on the main points is available through the learning portal.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Teams may add detail for their own work, as long as it does not conflict with this policy.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Chapter 4: Security Incident Reporting Procedure) Tj T*
+/F1 11 Tf
+(This procedure explains how to report and respond to suspected security incidents.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(If something here is unclear, ask the owning team before acting on your own reading.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Changes to this policy are announced by email and recorded in the document history.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(This guidance applies equally to permanent employees and, where stated, to contractors.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Local arrangements agreed before this version took effect remain valid until they are) Tj T*
+/F1 11 Tf
+(reviewed.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Reporting) Tj T*
+/F1 11 Tf
+(Suspected security incidents must be reported within 4 hours of discovery.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Report incidents by phoning the security hotline on ext. 4455 or emailing) Tj T*
+/F1 11 Tf
+(security@fernhill.example.) Tj T*
+/F1 11 Tf
+() Tj T*
+ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 11 0 R >>
+endobj
+13 0 obj
+<< /Length 1673 >>
+stream
+BT
+14 TL
+50 790 Td
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Response) Tj T*
+/F1 11 Tf
+(Severity 1 incidents receive a first response within 17 minutes.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(All confirmed incidents are escalated to the Information Security Manager.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Review) Tj T*
+/F1 11 Tf
+(A post-incident review is held within 8 working days of an incident being closed.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Frequently asked questions) Tj T*
+/F1 11 Tf
+(How quickly must a suspected security incident be reported? Within 4 hours.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(What is the security incident hotline extension? ext. 4455.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(How quickly do severity 1 incidents get a first response? Within 17 minutes.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(How soon after closure is a post-incident review held? Within 8 working days.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Who is notified of confirmed security incidents? the Information Security Manager.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(This guidance applies equally to permanent employees and, where stated, to contractors.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Local arrangements agreed before this version took effect remain valid until they are) Tj T*
+/F1 11 Tf
+(reviewed.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F1 11 Tf
+(Training on the main points is available through the learning portal.) Tj T*
+/F1 11 Tf
+() Tj T*
+/F2 13 Tf
+() Tj T*
+/F2 13 Tf
+(Document history) Tj T*
+/F1 11 Tf
+(Version | Date | Change) Tj T*
+/F1 11 Tf
+(2025.1 | 2025-01-01 | Annual review) Tj T*
+/F1 11 Tf
+(2024.2 | 2024-01-01 | Annual review) Tj T*
+/F1 11 Tf
+() Tj T*
+ET
+endstream
+endobj
+14 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 13 0 R >>
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000142 00000 n 
+0000000239 00000 n 
+0000000341 00000 n 
+0000002627 00000 n 
+0000002763 00000 n 
+0000005089 00000 n 
+0000005225 00000 n 
+0000007491 00000 n 
+0000007628 00000 n 
+0000010041 00000 n 
+0000010179 00000 n 
+0000011905 00000 n 
+trailer
+<< /Size 15 /Root 1 0 R >>
+startxref
+12043
+%%EOF

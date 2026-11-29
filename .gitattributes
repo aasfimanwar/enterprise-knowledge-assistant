@@ -1,1 +1,9 @@
 * text=auto eol=lf
+# The synthetic corpus is hashed byte for byte, so never let git rewrite it.
+corpus/synthetic/** -text
+corpus/ground_truth/** -text
+tests/fixtures/** binary
+
+# Phase 2: the golden set is byte-checked against its builder, and must not get CRLF on Windows
+evals/golden_v1.jsonl -text
+evals/cassettes/*.jsonl -text

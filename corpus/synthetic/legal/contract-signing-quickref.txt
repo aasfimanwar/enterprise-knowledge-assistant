@@ -1,0 +1,7 @@
+CONTRACT SIGNING AUTHORITY: QUICK REFERENCE
+
+Item | Value
+Legal review threshold | Any contract above £20,000.
+Head dept limit | Up to £50,000.
+Fd limit | Up to £250,000.
+Storage system | In ContractHub.

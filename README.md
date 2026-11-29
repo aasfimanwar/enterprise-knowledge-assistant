@@ -4,7 +4,9 @@ A multi-source, ACL-aware enterprise RAG system built to be measured: it answers
 local files, SharePoint (via Microsoft Graph) and server sources, cites its sources, respects who
 may see what, and reports evaluation, latency and cost numbers from real runs only.
 
-> Status: **Phase 0 (architecture and skeleton)**. Only `/healthz` exists. See the phase table below.
+> Status: **Phase 1 (corpus and core pipeline)**. Local files are ingested, chunked, embedded and
+> searched from a CLI, with access control. There is no answer generation and no API beyond
+> `/healthz` yet. See the phase table below.
 
 ## Quick start
 
@@ -17,27 +19,43 @@ docker compose --profile core down
 Local development (Python 3.12, [uv](https://docs.astral.sh/uv/)):
 
 ```bash
-uv sync
+uv sync --all-extras
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
 uv run pre-commit install --hook-type pre-commit --hook-type commit-msg
 ```
+
+Try the pipeline on the synthetic corpus (the first real run downloads the embedding model):
+
+```bash
+uv run eka doctor                                   # can this machine run it?
+uv run eka corpus verify                            # corpus matches its manifest
+uv run eka ingest --profile lite                    # bge-small; add --profile hashing to stay offline
+uv run eka query "How many days of annual leave do UK employees get?" --as bob
+uv run eka query "Show me the Director salary band" --as gina    # a contractor: nothing leaks
+uv run eka status
+```
+
+If Windows blocks native packages, the same commands run in a container:
+`docker compose --profile tools run --rm cli doctor`.
 
 Windows laptop setup and the 8 GB memory rules: [docs/windows-setup.md](docs/windows-setup.md).
 
 ## Documents
 
 - [docs/architecture.md](docs/architecture.md): components, query path, ACL enforcement points, eval flow
+- [docs/corpus.md](docs/corpus.md): the synthetic corpus, its traps, ground truth and limitations
 - [DECISIONS.md](DECISIONS.md): ADRs with rejected alternatives
-- [RESULTS.md](RESULTS.md): every evaluation run with its configuration (none yet)
+- [RESULTS.md](RESULTS.md): every evaluation run with its configuration
+- [evals/README.md](evals/README.md): golden set, cassettes, thresholds, the test-split log
 - [LEARNINGS.md](LEARNINGS.md): what broke and how it was fixed
 
 ## Phases
 
 | Phase | Scope | Status |
 |------:|-------|--------|
-| 0 | Architecture, ADRs, skeleton, compose, CI | In review |
-| 1 | Synthetic corpus and core pipeline on local files | Not started |
-| 2 | Evaluation harness, golden set, baseline, judge calibration | Not started |
+| 0 | Architecture, ADRs, skeleton, compose, CI | Done |
+| 1 | Synthetic corpus and core pipeline on local files | Done |
+| 2 | Evaluation harness, golden set, baseline, judge calibration | In review (judge calibration needs your grading pass) |
 | 3 | Hybrid retrieval, RRF, reranker, ablations | Not started |
 | 4 | API, OIDC auth, ACL at query time, Pinecone adapter | Not started |
 | 5 | Semantic cache and cache evaluation | Not started |

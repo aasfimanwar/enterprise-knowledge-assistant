@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,7 +26,7 @@ jobs:
         run: |
           pip install --no-cache-dir "uv==${UV_VERSION}"
           uv python install 3.12
-      - run: uv sync --frozen
+      - run: uv sync --frozen --all-extras
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
@@ -54,9 +55,46 @@ jobs:
         run: docker compose --profile core up -d --build --wait --wait-timeout 180
       - name: Health check
         run: curl -fsS http://127.0.0.1:8000/healthz
+      - name: Build the CLI image and run its self-check
+        run: |
+          docker compose --profile tools build cli
+          docker compose --profile tools run --rm cli doctor --corpus corpus/synthetic
       - name: Logs on failure
         if: failure()
         run: docker compose --profile core logs --no-color
       - name: Tear down
         if: always()
         run: docker compose --profile core down -v
+
+  eval-gate:
+    name: retrieval and leak gate (LITE)
+    runs-on: ubuntu-latest
+    needs: quality
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install uv and Python 3.12
+        run: |
+          pip install --no-cache-dir "uv==${UV_VERSION}"
+          uv python install 3.12
+      - run: uv sync --frozen --all-extras
+      - name: Index the synthetic corpus (downloads bge-small)
+        run: uv run eka ingest --profile lite --corpus corpus/synthetic
+      - name: Retrieval and access-leak gate on the dev split
+        run: uv run eka eval gate --profile lite
+      - name: Generation replay (fails on any recording miss, never calls a model)
+        if: hashFiles('evals/cassettes/llm.jsonl') != ''
+        run: uv run eka eval generation --profile lite --mode replay
+
+  model-test:
+    name: real embedding model (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install uv and Python 3.12
+        run: |
+          pip install --no-cache-dir "uv==${UV_VERSION}"
+          uv python install 3.12
+      - run: uv sync --frozen --all-extras
+      - name: Downloads bge-small on first run
+        run: EKA_RUN_MODEL_TESTS=1 uv run pytest -m model -v

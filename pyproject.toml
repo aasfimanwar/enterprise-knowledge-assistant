@@ -11,7 +11,20 @@ dependencies = [
     "pydantic>=2.8",
     "pydantic-settings>=2.4",
     "pyyaml>=6.0",
+    "pypdf>=5.0",
+    "defusedxml>=0.7",
 ]
+
+[project.optional-dependencies]
+# Heavy local-model and vector-store dependencies. The API image does not need them yet.
+ml = [
+    "fastembed>=0.5",
+    "qdrant-client>=1.12",
+    "numpy>=1.26",
+]
+
+[project.scripts]
+eka = "eka.cli:main"
 
 [dependency-groups]
 dev = [
@@ -43,6 +56,11 @@ select = ["E", "F", "I", "UP", "B", "SIM", "S"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
+# Long XML/package literals are clearer unwrapped.
+"src/eka/corpus/writers.py" = ["E501"]
+"src/eka/corpus/content.py" = ["E501"]
+"src/eka/corpus/generate.py" = ["E501"]
+"src/eka/corpus/public.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -50,6 +68,13 @@ strict = true
 files = ["src", "tests"]
 plugins = ["pydantic.mypy"]
 
+[[tool.mypy.overrides]]
+module = ["fastembed.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+markers = [
+    "model: needs the real embedding model downloaded (set EKA_RUN_MODEL_TESTS=1)",
+]

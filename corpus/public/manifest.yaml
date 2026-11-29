@@ -1,0 +1,26 @@
+# Public documents for the "messy real PDFs" part of the corpus. They are downloaded to
+# data/public/ on your machine and are NOT committed or redistributed.
+# Licence notes are a starting point; check each document's own front matter before reusing it.
+# Hashes are pinned in manifest.lock.json on first fetch (trust on first use).
+documents:
+  - {slug: nist-csf-2-0, title: "NIST Cybersecurity Framework (CSF) 2.0", url: "https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-61r2, title: "NIST SP 800-61 Rev. 2: Computer Security Incident Handling Guide", url: "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r2.pdf", licence: "US Government work (NIST)", series_id: "nist/sp-800-61", version: "r2", effective_date: "2012-08-01"}
+  - {slug: nist-sp-800-61r3, title: "NIST SP 800-61 Rev. 3: Incident Response Recommendations and Considerations", url: "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf", licence: "US Government work (NIST)", series_id: "nist/sp-800-61", version: "r3", effective_date: "2025-04-01"}
+  - {slug: nist-sp-800-30r1, title: "NIST SP 800-30 Rev. 1: Guide for Conducting Risk Assessments", url: "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-30r1.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-34r1, title: "NIST SP 800-34 Rev. 1: Contingency Planning Guide for Federal Information Systems", url: "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-34r1.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-40r4, title: "NIST SP 800-40 Rev. 4: Guide to Enterprise Patch Management Planning", url: "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-40r4.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-46r2, title: "NIST SP 800-46 Rev. 2: Guide to Enterprise Telework, Remote Access, and BYOD Security", url: "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-46r2.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-50r1, title: "NIST SP 800-50 Rev. 1: Building a Cybersecurity and Privacy Learning Program", url: "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-50r1.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-88r1, title: "NIST SP 800-88 Rev. 1: Guidelines for Media Sanitization", url: "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-88r1.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-124r2, title: "NIST SP 800-124 Rev. 2: Guidelines for Managing the Security of Mobile Devices in the Enterprise", url: "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-124r2.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-100, title: "NIST SP 800-100: Information Security Handbook: A Guide for Managers", url: "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-100.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-12r1, title: "NIST SP 800-12 Rev. 1: An Introduction to Information Security", url: "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-12r1.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-18r1, title: "NIST SP 800-18 Rev. 1: Guide for Developing Security Plans", url: "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-18r1.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-63-3, title: "NIST SP 800-63-3: Digital Identity Guidelines", url: "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-63-3.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-63b, title: "NIST SP 800-63B: Digital Identity Guidelines: Authentication and Lifecycle Management", url: "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-63b.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-ai-rmf-1-0, title: "NIST AI 100-1: Artificial Intelligence Risk Management Framework (AI RMF 1.0)", url: "https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-77r1, title: "NIST SP 800-77 Rev. 1: Guide to IPsec VPNs", url: "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-77r1.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-83r1, title: "NIST SP 800-83 Rev. 1: Guide to Malware Incident Prevention and Handling for Desktops and Laptops", url: "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-83r1.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-122, title: "NIST SP 800-122: Guide to Protecting the Confidentiality of Personally Identifiable Information (PII)", url: "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-122.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-128, title: "NIST SP 800-128: Guide for Security-Focused Configuration Management of Information Systems", url: "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-128.pdf", licence: "US Government work (NIST)"}
+  - {slug: nist-sp-800-137, title: "NIST SP 800-137: Information Security Continuous Monitoring (ISCM)", url: "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-137.pdf", licence: "US Government work (NIST)"}

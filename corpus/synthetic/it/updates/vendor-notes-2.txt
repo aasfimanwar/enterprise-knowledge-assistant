@@ -1,0 +1,7 @@
+IT VENDOR NOTES 2
+
+- Open question from Sana: do we need a separate sign-off for the Teasel pilot?
+- Lunch-and-learn on 28 February 2025 covers lessons learned from Project Juniper.
+- Reviewed the backlog for Project Sorrel; the next milestone is 12 May 2025.
+- Reminder: the quarterly all-hands is on 9 January 2025; slides are due the week before.
+- The Teasel workshop is booked for 20 April 2025; 9 people have confirmed.

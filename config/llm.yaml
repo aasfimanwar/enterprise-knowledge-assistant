@@ -1,0 +1,22 @@
+# Generator and judge models (ADR-005). Free tiers only; $0 rule.
+#
+# CONFIRM BEFORE THE FIRST LIVE RUN: free-tier model availability and limits change and are
+# shown per project in the provider consoles (Google AI Studio, Groq console). The model ids
+# and daily limits below are placeholders chosen to be conservative, not verified facts.
+# The judge must come from a different family than the generator; that is enforced in code.
+generator:
+  provider: gemini
+  family: google
+  model: gemini-2.5-flash
+  temperature: 0.0
+  max_tokens: 400
+judge:
+  provider: groq
+  family: meta
+  model: llama-3.3-70b-versatile
+  temperature: 0.0
+  max_tokens: 300
+# Local daily counter (UTC day). Keep these below the real limits shown in each console.
+requests_per_day:
+  gemini: 150
+  groq: 500

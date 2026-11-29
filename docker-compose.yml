@@ -1,4 +1,15 @@
-# One-command start (Phase 0):  docker compose --profile core up --build --wait
+# One-command start:  docker compose --profile core up --build --wait
+# CLI in a container (if Windows blocks native wheels):
+#   docker compose --profile tools run --rm cli doctor
+# Lint, types, tests and self-check in a container (same checks as CI):
+#   docker compose --profile verify run --rm --build verify
+# Only start what the current phase needs. Memory caps below are enforced by
+# tests/unit/test_compose_guardrails.py against the ~3 GB WSL2 budget.
+# One-command start:  docker compose --profile core up --build --wait
+# CLI in a container (if Windows blocks native wheels):
+#   docker compose --profile tools run --rm cli doctor
+# Lint, types, tests and self-check in a container (same checks as CI):
+#   docker compose --profile verify run --rm --build verify
 # Only start what the current phase needs. Memory caps below are enforced by
 # tests/unit/test_compose_guardrails.py against the ~3 GB WSL2 budget.
 name: eka
@@ -45,6 +56,50 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  cli:
+    # The eka command line with the local-model extras, for machines where native Python
+    # packages are blocked. Mounts ./corpus and ./data. Run it alone, not next to "core".
+    profiles: ["tools"]
+    build:
+      context: .
+      args:
+        EXTRAS: "--extra ml"
+    image: eka-cli:dev
+    entrypoint: ["eka"]
+    working_dir: /work
+    environment:
+      # Only needed for `eka eval generation --mode record|live`. Passed through from your
+      # shell or .env only when set; otherwise the container does not see them at all.
+      - EKA_GEMINI_API_KEY
+      - EKA_GROQ_API_KEY
+    volumes:
+      - ./corpus:/work/corpus
+      - ./data:/work/data
+      - ./evals:/work/evals
+      - ./RESULTS.md:/work/RESULTS.md
+      - ./config:/app/config:ro
+    mem_limit: 2048m
+
+  verify:
+    # ruff, mypy, pytest, doctor and corpus verify in Linux, against the repository mounted at /app.
+    # Run it alone, not next to "core" or "tools". Caches stay in the container (/tmp).
+    profiles: ["verify"]
+    build:
+      context: .
+      dockerfile: Dockerfile.verify
+    image: eka-verify:dev
+    working_dir: /app
+    volumes:
+      - ./:/app
+    command:
+      - sh
+      - -c
+      - >-
+        ruff check . && ruff format --check . && mypy
+        && pytest -q -o cache_dir=/tmp/pytest-cache
+        && eka doctor --data-dir /tmp/eka-data && eka corpus verify
+    mem_limit: 2048m
 
 volumes:
   redis-data:

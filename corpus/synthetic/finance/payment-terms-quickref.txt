@@ -1,0 +1,7 @@
+SUPPLIER PAYMENT TERMS STANDARD: QUICK REFERENCE
+
+Item | Value
+Supplier terms | 45 days from the invoice date.
+Early discount | 2%.
+Dispute window | Within 13 working days of receipt.
+Payment run | Thursday.

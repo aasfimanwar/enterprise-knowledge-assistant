@@ -1,0 +1,8 @@
+DATA SUBJECT REQUESTS AND BREACH PROCEDURE: QUICK REFERENCE
+
+Item | Value
+Sar deadline | Within one calendar month of receipt.
+Sar extension | By a further two months.
+Breach internal | Within 18 hours.
+Ico notify | Within 72 hours.
+Dpo contact | dpo@fernhill.example.

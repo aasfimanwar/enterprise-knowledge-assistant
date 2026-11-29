@@ -1,0 +1,8 @@
+REMOTE ACCESS AND VPN STANDARD: QUICK REFERENCE
+
+Item | Value
+Vpn client | FernLink.
+Max devices | Up to 3 devices.
+Session timeout | After 11 hours.
+Split tunnel | No, split tunnelling is disabled.
+Vpn approval | Within 1 working days.

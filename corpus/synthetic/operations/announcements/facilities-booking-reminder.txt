@@ -1,0 +1,18 @@
+From: Facilities <operations@fernhill.example>
+
+To: All staff
+
+Date: 2025-01-01
+
+Subject: Reminder - Rooms, Desks and Catering Booking Guide
+
+Hello all,
+
+A quick reminder of the key points from the Rooms, Desks and Catering Booking Guide:
+
+- Room horizon: Up to 44 days ahead.
+- Noshow release: After 13 minutes.
+- Recurring max: Up to 4 weeks.
+The full policy is on the intranet.
+
+Thanks, Facilities

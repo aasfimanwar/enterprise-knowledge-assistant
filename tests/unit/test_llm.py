@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import json
+from datetime import date
+from pathlib import Path
+
+import pytest
+from pydantic import SecretStr
+
+from eka.llm.base import (
+    BudgetExceededError,
+    ChatMessage,
+    LLMError,
+    LLMRequest,
+    RateLimitedError,
+    ReplayMissError,
+)
+from eka.llm.budget import BudgetedClient, RequestBudget
+from eka.llm.config import LLMConfig, ModelRole, load_llm_config
+from eka.llm.providers import FakeClient, GeminiClient, GroqClient
+from eka.llm.record_replay import RecordReplayClient
+
+
+def req(text: str = "hi", model: str = "m1", **kw: object) -> LLMRequest:
+    return LLMRequest.model_validate(
+        {
+            "model": model,
+            "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": text}],
+            **kw,
+        }
+    )
+
+
+def test_request_key_covers_every_field_that_changes_the_answer() -> None:
+    base = req().key()
+    assert req().key() == base
+    assert req("other").key() != base
+    assert req(model="m2").key() != base
+    assert req(temperature=0.5).key() != base
+    assert req(max_tokens=10).key() != base
+    assert req(json_mode=True).key() != base
+
+
+def test_record_then_replay_without_a_live_client(tmp_path: Path) -> None:
+    cassette = tmp_path / "c.jsonl"
+    fake = FakeClient(lambda r: f"echo:{r.messages[-1].content}")
+    rec = RecordReplayClient(fake, cassette, "record")
+    assert rec.complete(req("a")).text == "echo:a"
+    assert rec.complete(req("a")).text == "echo:a"  # second call is served from the cassette
+    assert fake.calls == 1 and rec.live_calls == 1 and rec.hits == 1
+    replay = RecordReplayClient(None, cassette, "replay")
+    assert replay.complete(req("a")).text == "echo:a"
+    assert replay.live_calls == 0
+
+
+def test_replay_miss_fails_with_re_record_required(tmp_path: Path) -> None:
+    replay = RecordReplayClient(None, tmp_path / "none.jsonl", "replay")
+    with pytest.raises(ReplayMissError, match="re-record required"):
+        replay.complete(req("never recorded"))
+
+
+def test_cassette_never_contains_credentials(tmp_path: Path) -> None:
+    cassette = tmp_path / "c.jsonl"
+    sentinel = "unit-test-sentinel-0001"  # gitleaks:allow  fake value, not a credential
+    sent: list[dict[str, str]] = []
+
+    def transport(
+        url: str, headers: dict[str, str], body: bytes, timeout: float
+    ) -> tuple[int, dict[str, str], bytes]:
+        sent.append(headers)
+        reply = {"choices": [{"message": {"content": "ok"}}], "usage": {}}
+        return 200, {}, json.dumps(reply).encode()
+
+    client = RecordReplayClient(GroqClient(SecretStr(sentinel), transport), cassette, "record")
+    client.complete(req())
+    assert sentinel in json.dumps(sent)
+    assert sentinel not in cassette.read_text(encoding="utf-8")
+
+
+def test_live_mode_neither_reads_nor_writes_the_cassette(tmp_path: Path) -> None:
+    cassette = tmp_path / "c.jsonl"
+    client = RecordReplayClient(FakeClient(lambda r: "x"), cassette, "live")
+    client.complete(req())
+    assert not cassette.exists()
+
+
+def test_modes_that_call_out_need_a_client(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="needs a live client"):
+        RecordReplayClient(None, tmp_path / "c.jsonl", "record")
+
+
+def test_budget_blocks_before_the_call_and_resets_each_day(tmp_path: Path) -> None:
+    day = {"d": date(2026, 11, 29)}
+    budget = RequestBudget(tmp_path / "b.json", {"fake": 2}, today=lambda: day["d"])
+    fake = FakeClient(lambda r: "x")
+    client = BudgetedClient(fake, budget)
+    client.complete(req("1"))
+    client.complete(req("2"))
+    with pytest.raises(BudgetExceededError, match="2 of 2"):
+        client.complete(req("3"))
+    assert fake.calls == 2 and budget.remaining("fake") == 0
+    day["d"] = date(2026, 11, 30)
+    client.complete(req("4"))
+    assert budget.used("fake") == 1
+
+
+def _scripted(statuses: list[int]) -> tuple[object, list[float]]:
+    sleeps: list[float] = []
+    queue = list(statuses)
+
+    def transport(
+        url: str, headers: dict[str, str], body: bytes, timeout: float
+    ) -> tuple[int, dict[str, str], bytes]:
+        status = queue.pop(0)
+        if status == 200:
+            reply = {
+                "candidates": [{"content": {"parts": [{"text": "he"}, {"text": "llo"}]}}],
+                "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 2},
+            }
+            return 200, {}, json.dumps(reply).encode()
+        return status, {"Retry-After": "7"}, b"no"
+
+    return transport, sleeps
+
+
+def test_gemini_parses_the_reply_and_retries_a_429() -> None:
+    transport, _ = _scripted([429, 200])
+    sleeps: list[float] = []
+    client = GeminiClient(SecretStr("k"), transport, sleep=sleeps.append)  # type: ignore[arg-type]
+    out = client.complete(req(json_mode=True))
+    assert out.text == "hello" and out.input_tokens == 3 and out.output_tokens == 2
+    assert sleeps == [7.0]
+
+
+def test_gemini_gives_up_on_repeated_429_with_a_rate_limit_error() -> None:
+    transport, _ = _scripted([429, 429, 429])
+    client = GeminiClient(SecretStr("k"), transport, sleep=lambda s: None)  # type: ignore[arg-type]
+    with pytest.raises(RateLimitedError) as info:
+        client.complete(req())
+    assert info.value.retry_after == 7.0
+
+
+def test_other_http_errors_surface_without_the_key() -> None:
+    transport, _ = _scripted([400])
+    client = GeminiClient(SecretStr("topsecret"), transport, sleep=lambda s: None)  # type: ignore[arg-type]
+    with pytest.raises(LLMError, match="HTTP 400") as info:
+        client.complete(req())
+    assert "topsecret" not in str(info.value)
+
+
+def test_gemini_maps_roles_and_system_instruction() -> None:
+    seen: dict[str, object] = {}
+
+    def transport(
+        url: str, headers: dict[str, str], body: bytes, timeout: float
+    ) -> tuple[int, dict[str, str], bytes]:
+        seen["url"], seen["headers"], seen["body"] = url, headers, json.loads(body)
+        return (
+            200,
+            {},
+            json.dumps({"candidates": [{"content": {"parts": [{"text": "x"}]}}]}).encode(),
+        )
+
+    GeminiClient(SecretStr("k"), transport).complete(
+        LLMRequest(
+            model="gm",
+            messages=(
+                ChatMessage(role="system", content="rules"),
+                ChatMessage(role="user", content="q"),
+                ChatMessage(role="assistant", content="a"),
+            ),
+            json_mode=True,
+        )
+    )
+    body = seen["body"]
+    assert isinstance(body, dict)
+    assert body["systemInstruction"] == {"parts": [{"text": "rules"}]}
+    assert [c["role"] for c in body["contents"]] == ["user", "model"]
+    assert body["generationConfig"]["responseMimeType"] == "application/json"
+    assert str(seen["url"]).endswith("/models/gm:generateContent")
+    assert seen["headers"]["x-goog-api-key"] == "k"  # type: ignore[index]
+
+
+def test_judge_family_must_differ_from_the_generator() -> None:
+    role = {"provider": "p", "model": "m"}
+    same = {
+        "generator": {**role, "family": "google"},
+        "judge": {**role, "family": "google"},
+        "requests_per_day": {},
+    }
+    with pytest.raises(ValueError, match="different model family"):
+        LLMConfig.model_validate(same).check_judge_separation()
+    ok = LLMConfig(
+        generator=ModelRole(provider="a", family="google", model="m"),
+        judge=ModelRole(provider="b", family="meta", model="n"),
+        requests_per_day={},
+    )
+    ok.check_judge_separation()
+
+
+def test_committed_llm_config_loads_and_separates_the_judge() -> None:
+    cfg = load_llm_config()
+    assert cfg.generator.family != cfg.judge.family
+    assert cfg.generator.temperature == 0.0 and cfg.judge.temperature == 0.0

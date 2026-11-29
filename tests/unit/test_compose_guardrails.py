@@ -61,3 +61,13 @@ def test_core_profile_fits_the_wsl_budget() -> None:
 @pytest.mark.parametrize("connector", ALONGSIDE_CORE)
 def test_core_plus_one_connector_fits_the_wsl_budget(connector: str) -> None:
     assert _total_for({"core", connector}) <= WSL_BUDGET_MIB
+
+
+def test_tools_profile_runs_alone_within_the_wsl_budget() -> None:
+    assert _total_for({"tools"}) <= WSL_BUDGET_MIB
+    assert {"tools"} & {p for s in _services().values() for p in s.get("profiles", [])}
+
+
+def test_verify_profile_runs_alone_within_the_wsl_budget() -> None:
+    assert _total_for({"verify"}) <= WSL_BUDGET_MIB
+    assert {"verify"} & {p for s in _services().values() for p in s.get("profiles", [])}

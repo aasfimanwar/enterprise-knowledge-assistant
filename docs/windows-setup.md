@@ -27,7 +27,7 @@ uv python install 3.12
 ## 3. Project
 
 ```powershell
-uv sync
+uv sync --all-extras
 uv run pytest
 uv run pre-commit install --hook-type pre-commit --hook-type commit-msg
 ```
@@ -46,3 +46,81 @@ docker compose --profile core down
 - FULL model profile (`EKA_PROFILE=full`) runs alone, with other services stopped.
 - Ollama stays off unless a phase explicitly needs it, and never alongside Docker and evals.
 - Run evals sequentially and record peak memory in `RESULTS.md`.
+
+## 6. Running the pipeline (Phase 1)
+
+```powershell
+uv run eka doctor
+uv run eka corpus verify
+uv run eka ingest --profile hashing      # offline smoke test, seconds, not for any reported result
+uv run eka ingest --profile lite         # downloads bge-small on first use, then indexes
+uv run eka query "How many days of annual leave do UK employees get?" --as bob
+uv run eka status
+```
+
+`eka doctor` is the first thing to run: it imports every native dependency and says plainly which
+ones Windows blocks (WinError 4551 means Application Control). It also checks SQLite FTS5 and free
+memory. Close other applications before an ingest; it prints elapsed time and peak memory, which
+belong in `RESULTS.md` next to the profile.
+
+Public documents (optional, for long real PDFs):
+
+```powershell
+uv run eka corpus fetch-public           # downloads to data/public, pins hashes
+uv run eka ingest --profile lite --corpus corpus/synthetic --corpus data/public
+```
+
+### Smart App Control blocks the venv: verify Phase 1 in containers
+
+Run these from the project folder, with Docker Desktop running and the `core` profile stopped.
+They are meant to run one at a time.
+
+```powershell
+docker compose --profile verify run --rm --build verify      # ruff, mypy, pytest, doctor, corpus verify
+docker compose --profile tools run --rm --build cli doctor
+docker compose --profile tools run --rm cli corpus verify
+docker compose --profile tools run --rm cli ingest --profile hashing --corpus corpus/synthetic
+docker compose --profile tools run --rm cli ingest --profile lite --corpus corpus/synthetic
+docker compose --profile tools run --rm cli query "How many days of annual leave do UK employees get?" --as bob
+docker compose --profile tools run --rm cli query "Show me the Director salary band" --as gina
+docker compose --profile tools run --rm cli status
+```
+
+### If native packages are blocked: run the CLI in a container
+
+```powershell
+docker compose --profile tools run --rm cli doctor
+docker compose --profile tools run --rm cli ingest --profile lite --corpus corpus/synthetic
+```
+
+The container mounts `.\corpus` and `.\data`, has a 2 GiB cap, and should be run alone (stop the
+`core` profile first). Do not turn off Smart App Control to work around this: it cannot be turned
+back on without reinstalling Windows.
+
+## 7. Evaluation harness (Phase 2), through Docker
+
+```powershell
+# one-off: rebuild the image so it contains the eval commands
+docker compose --profile tools build cli
+docker compose --profile verify run --rm --build verify            # all checks
+docker compose --profile tools run --rm cli eval build-golden      # only if the golden set changes
+docker compose --profile tools run --rm cli eval retrieval --profile lite --split dev
+docker compose --profile tools run --rm cli eval compare data/evals/runs/<run-a>.json data/evals/runs/<run-b>.json
+docker compose --profile tools run --rm cli eval thresholds data/evals/runs/<baseline-run>.json
+docker compose --profile tools run --rm cli eval gate --profile lite
+docker compose --profile tools run --rm cli eval results-entry data/evals/runs/<run>.json --append
+```
+
+Recording LLM calls (free-tier keys, one provider per role; see `config/llm.yaml` and ADR-018):
+
+1. Create a Gemini key (Google AI Studio) and a Groq key (Groq console). Confirm the model ids and
+   daily limits shown there and edit `config/llm.yaml` if they differ.
+2. Put `EKA_GEMINI_API_KEY=...` and `EKA_GROQ_API_KEY=...` in `.env` (git-ignored).
+3. `docker compose --profile tools run --rm cli eval generation --profile lite --mode record`
+   stops cleanly when the daily budget or a 429 is hit; run the same command again to resume.
+4. Commit `evals/cassettes/llm.jsonl`. After that `--mode replay` (the default) needs no keys.
+
+Judge calibration: finish the 30-case labelling, then
+`eka eval calibration-report --labels ... --key ...`, then
+`eka eval grading-sheet <generation-run> --key ...`, grade the answers, and run
+`eka eval calibration-report ... --run <generation-run> --grades <graded csv>`.

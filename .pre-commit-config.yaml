@@ -4,6 +4,8 @@ repos:
     hooks:
       - id: check-toml
       - id: trailing-whitespace
+        # The synthetic corpus is hashed byte for byte; fixtures are binary.
+        exclude: ^(corpus/synthetic/|corpus/ground_truth/|tests/fixtures/)
       - id: check-added-large-files
         args: ["--maxkb=500"]
   - repo: https://github.com/astral-sh/ruff-pre-commit

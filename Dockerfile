@@ -11,7 +11,9 @@ WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 COPY config ./config
-RUN uv sync --frozen --no-dev
+# EXTRAS="--extra ml" builds the CLI image with the local-model dependencies.
+ARG EXTRAS=""
+RUN uv sync --frozen --no-dev ${EXTRAS}
 
 RUN useradd --create-home --uid 10001 app && chown -R app:app /app
 USER app

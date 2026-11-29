@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROFILES_DIR = Path(__file__).resolve().parents[2] / "config" / "profiles"
@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     redis_url: str = "redis://localhost:6379/0"
     profiles_dir: Path = PROFILES_DIR
+    gemini_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
 
 
 def load_profile(settings: Settings) -> ModelProfile:

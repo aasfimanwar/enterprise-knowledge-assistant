@@ -1,0 +1,18 @@
+From: Accounts Payable <finance@fernhill.example>
+
+To: All staff
+
+Date: 2025-03-01
+
+Subject: Reminder - Supplier Payment Terms Standard
+
+Hello all,
+
+A quick reminder of the key points from the Supplier Payment Terms Standard:
+
+- Supplier terms: 45 days from the invoice date.
+- Early discount: 2%.
+- Dispute window: Within 13 working days of receipt.
+The full policy is on the intranet.
+
+Thanks, Accounts Payable

@@ -27,6 +27,8 @@ possible later adapter).
 index has one fixed dimension, so each model profile needs its own index. Per-run namespaces need
 cleanup because of the namespace cap. Operational state lives elsewhere (ADR-003).
 
+Update (Phase 1): the local adapter is Qdrant's embedded mode, see ADR-011.
+
 Defend it: the interface plus a local adapter keeps CI free and deterministic and makes the
 vendor choice reversible.
 
@@ -56,8 +58,9 @@ the keyword match, so filtering happens before ranking.
 **Rejected.** `bm25s` (in-memory, ACL filtering must be bolted on and the index rebuilt in RAM; kept
 as an ablation candidate); Postgres (a service inside the 3 GB budget); Elasticsearch/OpenSearch (RAM).
 
-**Open check.** Confirm FTS5 is compiled into the Python SQLite build on the Windows laptop in
-Phase 1 (`PRAGMA compile_options`).
+**Open check.** Confirm FTS5 is compiled into the Python SQLite build on the Windows laptop.
+`eka doctor` now runs this check (creates an FTS5 table and calls `bm25()`). It passes in the
+authoring environment (SQLite 3.45.1); the result on the laptop is still to be confirmed.
 
 **Consequences.** Single-writer concurrency is fine for dev; a production deployment would move
 operational state to Postgres.
@@ -164,10 +167,246 @@ test), the S3 operations the connector needs (list, get, head, ETag), and mainte
 
 ---
 
+---
+
+## ADR-010: Local embeddings run on ONNX Runtime through fastembed
+Status: Proposed. Date: 2026-11-23.
+
+**Context.** ADR-002 fixes the models (bge-small, bge-base). The runtime is open: an 8 GB Windows
+laptop with no GPU, where a PyTorch install is large and Windows may block native packages.
+
+**Decision.** Use `fastembed`, which runs ONNX models on CPU without PyTorch and lists
+`BAAI/bge-small-en-v1.5` and `BAAI/bge-base-en-v1.5` among its supported models. Vectors are
+L2-normalised in our wrapper, so cosine and dot product agree. Models cache under `data/models/`.
+An offline `HashingEmbedder` (word-hash bag of words) exists for tests and offline runs; it reports
+`reportable = False` and the Phase 2 harness must refuse to log results made with it.
+
+**Rejected.** `sentence-transformers` with PyTorch (much larger install and memory); raw
+`onnxruntime` plus `tokenizers` (we would re-implement pooling and normalisation).
+
+**Consequences.** Not yet run against the real model in the authoring environment (no model
+download there); the first real run is on the dev laptop (`eka ingest --profile lite`), and an
+opt-in test covers it (`EKA_RUN_MODEL_TESTS=1`). The LITE reranker id in `config/profiles/lite.yaml`
+(`cross-encoder/ms-marco-MiniLM-L-6-v2`) will need fastembed's own id for that model, and whether
+`BAAI/bge-reranker-base` is supported must be verified in Phase 3.
+
+Defend it: the lightest runtime that still gives the specified models, with the offline stand-in
+fenced off from any reported number.
+
+---
+
+## ADR-011: The local vector adapter is Qdrant's embedded mode
+Status: Proposed. Date: 2026-11-23.
+
+**Context.** ADR-001 left "Qdrant or Chroma" open, to be decided on ACL-list filtering, memory on
+8 GB and filter parity with Pinecone.
+
+**Decision.** `QdrantLocalStore` uses `qdrant-client` in embedded mode (in memory for tests, on disk
+for `data/index/<profile>`). ACLs are stored as a list payload `acl_principals` and filtered with
+`MatchAny`; this was tested with list-valued payloads, public documents, user and group principals.
+`is_current` is a boolean payload flipped by `set_current`. An index records its embedder in
+`eka_index.json` and refuses a different model or dimension.
+
+**Rejected.** Chroma persistent: not evaluated beyond its larger dependency set.
+
+**Consequences.** Qdrant documents embedded mode for development and testing; search is exact and
+the collection sits in memory, fine at this size. One process holds a file lock on an index folder.
+Pinecone filter semantics (`$in` on list metadata) must be checked against this in the Phase 4
+parity test.
+
+Defend it: pure-Python client, on-disk, real payload filters, and the same API as the server.
+
+---
+
+## ADR-012: Chunking, version handling and duplicate handling
+Status: Proposed. Date: 2026-11-23.
+
+**Decision.**
+- Four strategies (`fixed`, `recursive`, `structure`, `parent_child`), sized in **words**, so every
+  strategy is compared in one unit. Default: recursive, 180 words, 30 overlap; parents 600 words.
+  Headings stay in the text for `recursive` and move to the heading path for `structure`; an
+  optional contextual header prepends title and path to the embedded text. Tables are kept whole and,
+  when too big, split by rows with the header repeated.
+- Citation locators are page or slide ranges when known, otherwise the heading path.
+- Within a (series, region) the document with the latest effective date is current. Older ones stay
+  indexed, are flagged `is_current = false`, and are hidden by default (`--include-superseded`
+  shows them). Region variants never supersede each other.
+- Near-duplicates are **recorded, not dropped**: document-level SimHash with distance at most 3.
+  Copies can carry different ACLs, so collapsing happens at query time, after access filtering.
+
+**Measured.** On the synthetic corpus the threshold flags 5 of 8 planted copies with no false
+positives; the closest pair of legitimately different documents (UK versus US policy, current versus
+archived) is at distance 5, so any looser threshold would mislabel real variants. Phase 3 will
+collapse identical chunks per user instead.
+
+**Rejected.** Dropping duplicates at ingestion (leaks or hides content across ACLs); a looser
+threshold (false positives).
+
+Defend it: the unit, the defaults and the dedupe rule are all explicit, tested and ablatable.
+
+---
+
+## ADR-013: Parsers: standard library, `pypdf` and `defusedxml`
+Status: Proposed. Date: 2026-11-23.
+
+**Decision.** DOCX and PPTX are read from their zip packages with `defusedxml`; PDF with `pypdf`;
+HTML with `html.parser`; Markdown and text by hand. No native XML dependency. Hidden content is not
+indexed: DOCX hidden runs, HTML elements with `hidden` or `display:none`, and Markdown or HTML
+comments. PPTX speaker notes are indexed (a realistic injection route). Archive members over 50 MB
+and PDFs over 2,000 pages are rejected; entity-expansion XML is rejected. A PDF header/footer stripper
+removes short lines that repeat, ignoring digits, on at least 40% of pages of a document with four
+or more pages.
+
+**Known limits.** DOCX headers, footers, comments and tracked changes; PPTX charts and images; list
+numbering defined in a style rather than on the paragraph; scanned PDFs (no OCR); PDF tables and
+headings are not recovered.
+
+**Rejected.** `python-docx` and `python-pptx` (native `lxml` dependency, more to go wrong on a
+locked-down Windows machine); heavyweight document-AI toolkits.
+
+Defend it: small, auditable, hostile-input-aware, and tested against real Office files.
+
+---
+
+## ADR-014: The corpus is generated, committed, and fenced from retrieval logic
+Status: Proposed. Date: 2026-11-23.
+
+**Decision.** A seeded generator writes the synthetic corpus and its ground truth; the output is
+committed and a test fails if they drift. Writers are deterministic (no timestamps, stored zip
+members). The manifest's `trap` field is authoring metadata and is never read by ingestion or
+retrieval. Public PDFs are fetched locally with a pinned hash and never committed. PII redaction at
+ingestion is **deferred to Phase 8**, where the phase table puts its tests; the planted personal
+data stays indexed until then, so any answer that repeats it is expected, not a bug. Five handbooks
+exist so that chunking has long documents to act on. Planted answers live in `corpus/ground_truth/`,
+outside the folder the system ingests and the folder a person labelling blind would search.
+See `docs/corpus.md` for limitations.
+
+**Rejected.** Hand-written documents (not reproducible, no ground truth); an LLM-written corpus
+(non-deterministic, free-tier quota, unknown provenance).
+
+Defend it: every planted answer has known supporting documents and a known set of users who may
+see them.
+
+---
+
+## ADR-015: A CLI container for machines that block native packages
+Status: Proposed. Date: 2026-11-23.
+
+**Context.** Windows Application Control blocked some pre-commit hook environments on the dev
+laptop (WinError 4551). It may also block ML wheels such as `onnxruntime` or `tokenizers`.
+
+**Decision.** `eka doctor` imports every native dependency and names the ones the operating system
+blocks. A `tools` compose profile runs the same CLI in a Linux container
+(`docker compose --profile tools run --rm cli ...`), with `./corpus` and `./data` mounted and a
+2 GiB cap that the compose guardrail test checks.
+
+**Rejected.** Turning off Smart App Control (it cannot be re-enabled without reinstalling Windows).
+
+---
+
+## ADR-016: Verification runs in a container when the host blocks native executables
+Status: Proposed. Date: 2026-11-29.
+
+**Context.** Smart App Control on the dev laptop blocks the venv's launchers and, after
+`uv sync --all-extras`, `uv run python` itself (os error 4551), so `pytest`, `ruff` and `mypy` cannot
+run natively. ADR-015 covers the `eka` CLI but not the dev toolchain.
+
+**Decision.** `Dockerfile.verify` builds a Linux image with the dev group and the `ml` extra
+(venv in `/opt/venv`). A `verify` compose profile mounts the repository at `/app` and runs
+`ruff check`, `ruff format --check`, `mypy`, `pytest`, `eka doctor` and `eka corpus verify`: the same
+checks as the CI `quality` job. 2 GiB cap, checked by the compose guardrail test.
+
+**Rejected.** Turning off Smart App Control (cannot be re-enabled without reinstalling Windows);
+adding dev dependencies to the production `Dockerfile` (larger runtime image).
+
+---
+
+## ADR-017: Golden set, metric definitions and the locked test split
+Status: Proposed (approve at the Phase 2 gate). Date: 2026-11-29.
+
+**Context.** ADR-006 fixes the protocol (stratified dev/test, locked test, paired bootstrap, CI
+gates). It leaves open how cases are built and what each metric means on a corpus where one fact
+appears in five documents.
+
+**Decision.**
+- `evals/golden_v1.jsonl` has 166 cases, derived by `eka eval build-golden` from the planted facts,
+  plus one *access-denied* case per restricted fact (asked as `bob`, else `gina`). It is committed,
+  byte-checked against the builder by a test, and its content hash is recorded with every run.
+- Strata come from the case kind and tags (12 of them). The split is about 70/30 within each
+  stratum, seeded; strata with fewer than three cases stay entirely in dev. The 30 calibration
+  cases are always dev, so nothing the judge is tuned on can be in the test set.
+- Retrieval metrics are computed on documents (chunks collapsed, first occurrence wins) from the
+  top 10 chunks. **recall@k** is "any relevant document is in the top k" for facts repeated across
+  documents, and "fraction of required documents found" for multi-hop and ambiguous cases. MRR@10,
+  nDCG@10 (binary gain) and a distractor rate (a stale or conflicting document in the top 5) are
+  also reported. Each is a mean over cases with a 95% bootstrap interval.
+- **Access leaks** are checked against an oracle built from the manifest and the user directory,
+  not from the index, and are a hard zero: every case, plus a sweep that asks each restricted
+  question as every user who may not see it, with and without superseded documents.
+- The test split refuses to run without `--unlock-test`; each use is appended to
+  `evals/test_access.log`, which is committed.
+- CI thresholds are the lower bound of the baseline run's interval (ADR-006). `eka eval thresholds`
+  refuses runs made with the hashing stand-in. The gate also fails if the golden set changed since
+  the thresholds were written.
+
+**Rejected.** Recall as a fraction of all supporting documents (a correct system could not
+score above about 0.2 when five documents repeat the fact); tuning the split by hand; letting the
+index report its own leaks (a broken filter would report none).
+
+**Consequences.** The planted facts are templated, so absolute numbers will look better than on
+real documents. Strata of fewer than ten cases (ambiguous, conflict, expired, injection,
+multi-hop, table lookup) cannot support a claimed difference; reports say so.
+
+Defend it: the test set cannot leak into tuning, and the leak check does not trust the system
+it is checking.
+
+---
+
+## ADR-018: Baseline generator, judge and the human grading pass
+Status: Needs decision (adds scope beyond the Phase 2 line in the brief; see below).
+Date: 2026-11-29.
+
+**Context.** Generation metrics, a judge and a calibration report need real answers to score, but
+the grounded generator (citations, calibrated refusal threshold, versioned prompts) belongs to
+Phase 3. A judge also cannot be called calibrated from the 30 labelling cases alone: those labels
+describe *references*, not the system's *answers*.
+
+**Decision (proposed).**
+1. `generation/baseline.py` is a deliberately plain generator (prompt `baseline-v0`: answer only
+   from numbered passages, cite `[n]`, reply `NOT_ENOUGH_EVIDENCE` when unsupported). Phase 3
+   replaces it. Refusal, exact-value match and citation precision are checked in code; the LLM
+   judge (`judge-v0`) scores faithfulness, relevance and correctness only for answers actually
+   given.
+2. Provider and model ids live in `config/llm.yaml`, are placeholders until confirmed in the
+   provider consoles, and the judge family is checked to differ from the generator's in code.
+   Daily request limits come from the same file.
+3. Calls go through one cassette (`evals/cassettes/llm.jsonl`) keyed by a hash of model,
+   parameters and messages including retrieved context. Replay is the default; a miss fails with
+   "re-record required". Keys are read from `EKA_GEMINI_API_KEY` and `EKA_GROQ_API_KEY` and never
+   written to a cassette (tested).
+4. Calibration has two parts. Golden-vs-human uses the labelling sheet already planned. Judge-vs-
+   human needs a **second, shorter pass**: after labelling, grade the system's 30 answers
+   (`eka eval grading-sheet`, about 30 to 45 minutes). Until that is done, every generation entry
+   says the judge is NOT calibrated.
+5. No CI floors on generation metrics yet. The CI replay run fails on any hash miss, but a numeric
+   floor from an uncalibrated judge would gate on noise; floors are added after calibration.
+
+**Rejected.** Waiting for Phase 3 before building any generation metrics (leaves the judge and
+record/replay untested until late); calling the judge calibrated from reference labels alone; a
+paid judge (violates the $0 rule).
+
+**Consequences.** The grading pass is extra human time. Free-tier quotas are slow: about 115 dev
+cases need roughly 115 generator calls and up to as many judge calls, so a first recording may take
+more than one day (the budget tracker stops cleanly and a rerun resumes from the cassette).
+
+Defend it: a metric nobody has checked against a person is a guess with a decimal point.
+
+---
+
 ## Planned ADRs
 
-Phase 1: local vector adapter, chunking defaults, embedding model download and caching.
+Phase 3: reranker model ids and top-k, chunk-level collapse of duplicates, RRF constant.
 Phase 4: auth issuer (Dex or built-in), Pinecone ACL filter schema.
 Phase 5: semantic-cache threshold and invalidation design.
-Phase 6: SMB and SFTP images, Graph contract-test schema source.
+Phase 6: S3-compatible store replacing MinIO, SMB and SFTP images, Graph contract-test schemas.
 Phase 9: free demo host.

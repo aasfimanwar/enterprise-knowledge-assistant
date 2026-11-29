@@ -1,7 +1,7 @@
 # Architecture (Phase 0)
 
-Status: design only. Nothing below except `/healthz` is implemented yet; each box is labelled
-with the phase that builds it. Decisions and rejected alternatives live in
+Status: Phases 1 and 2 are built (ingestion, baseline dense retrieval, evaluation harness, record/replay
+LLM layer); everything else is design, labelled with the phase that builds it. Decisions and rejected alternatives live in
 [DECISIONS.md](../DECISIONS.md).
 
 ## 1. Components
@@ -142,3 +142,60 @@ The test split stays locked until the final report; nothing is tuned on it.
 Docker/WSL2 is capped near 3 GB; services run only when the phase needs them, through compose
 profiles. `tests/unit/test_compose_guardrails.py` fails if a service has no memory cap or
 profile, publishes a port beyond localhost, or a profile combination exceeds the budget.
+
+## 6. Phase 1 as built: ingestion and baseline retrieval
+
+```mermaid
+flowchart LR
+  MAN["manifest.jsonl<br/>ACL, version, series, region"] --> CON["LocalFilesConnector<br/>deny by default"]
+  CON --> HASH["Read bytes, SHA-256<br/>+ metadata hash"]
+  HASH -->|unchanged| SKIP["Skip"]
+  HASH -->|new or changed| PRS["Parse<br/>hidden content dropped"]
+  PRS -->|ParseError| DLQ[("Dead-letter queue<br/>SQLite")]
+  PRS --> CHK["Chunk<br/>fixed, recursive, structure, parent-child"]
+  CHK --> EMB["Embed (pinned model)"]
+  EMB --> VS[("Qdrant local<br/>payload: ACL, is_current")]
+  CHK --> ST[("SQLite state<br/>documents, chunks, parents")]
+  ST --> VER["Per (series, region):<br/>newest is current"]
+  VER --> VS
+  ST --> TOMB["Missing from source:<br/>tombstone + delete chunks"]
+  TOMB --> VS
+  ST --> NDUP["SimHash near-duplicate pairs<br/>(recorded only)"]
+```
+
+Query path today: embed the question, filter in the store by the caller's principals and
+`is_current`, then re-check each hit against the ACL in the state database (the source of truth).
+A hit that fails the re-check is dropped and counted (`acl_dropped`), which should always be zero.
+
+State tables: `documents` (hashes, ACL, version, currentness, status), `chunks`, `parents`, `dlq`,
+`near_duplicates`, `sync_runs`.
+
+## 7. Phase 2 as built: evaluation harness
+
+```mermaid
+flowchart LR
+  FACTS["planted_facts.jsonl"] --> BG["eka eval build-golden"]
+  BG --> GOLD["evals/golden_v1.jsonl<br/>166 cases, dev / test, content hash"]
+  GOLD -->|dev| RET["retrieval run<br/>top 10 chunks as the asking user"]
+  RET --> MET["recall@k, MRR, nDCG, distractor rate<br/>95% bootstrap CI"]
+  RET --> ORA["access oracle<br/>manifest + directory, not the index"]
+  ORA --> LEAK["leaks must be 0<br/>every case + deny sweep"]
+  RET --> GEN["baseline generator<br/>prompt baseline-v0"]
+  GEN --> CAS[("cassette<br/>hash of full request")]
+  CAS --> JDG["judge (other family)<br/>faithful, relevant, correct"]
+  MET --> RUN["run JSON<br/>git sha, config hash, latency, peak memory"]
+  JDG --> RUN
+  RUN --> CMP["compare: paired bootstrap"]
+  RUN --> THR["thresholds = CI lower bound"]
+  THR --> GATE["CI gate: leaks, floors"]
+  RUN --> RES["RESULTS.md entry<br/>refused for stand-in embedders"]
+  HUM["your 30 labels + 30 grades"] --> CALR["calibration report"]
+  JDG --> CALR
+```
+
+- Retrieval, cache and leak metrics are live and deterministic; generation runs replay recorded
+  calls only (ADR-006). A changed prompt, model or retrieved context changes the request hash and
+  fails with "re-record required".
+- The test split cannot be run without `--unlock-test`, and every use is logged.
+- Phase 3 reuses this: a new retriever is one object with a `retrieve()` method, and `eka eval
+  compare` shows whether it beats the dense baseline with an interval that excludes zero.
