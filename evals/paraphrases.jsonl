@@ -1,0 +1,56 @@
+{"fact_id": "annual-leave.carry_over_deadline", "question": "What is the cut-off date for using holiday that was rolled over from the previous year?"}
+{"fact_id": "annual-leave.leave_days", "question": "How much paid time off does a full-time employee in the UK get each year?"}
+{"fact_id": "annual-leave.long_leave_notice", "question": "How far ahead do I need to tell my manager before taking more than five working days off in a row?"}
+{"fact_id": "contract-signing.fd_limit", "question": "What is the highest contract value the Finance Director is authorised to sign?"}
+{"fact_id": "contract-signing.legal_review_threshold", "question": "At what contract value does the legal team need to look it over before anyone signs?"}
+{"fact_id": "contract-signing.storage_system", "question": "In which system do we keep contracts once they have been signed?"}
+{"fact_id": "data-retention.destruction_cert", "question": "What document proves that records were disposed of securely?"}
+{"fact_id": "expense-claims.payout_time", "question": "How long until I get my money back after an expense claim is signed off?"}
+{"fact_id": "facilities-booking.catering_lead", "question": "How much lead time is needed to order food for an event?"}
+{"fact_id": "facilities-booking.hotdesk_max", "question": "What is the longest stretch of consecutive days I can reserve a shared desk?"}
+{"fact_id": "facilities-booking.noshow_release", "question": "How many minutes until a reserved meeting room is given up if nobody turns up?"}
+{"fact_id": "gdpr-requests.dpo_contact", "question": "Which email do I use to reach the person responsible for data protection compliance?"}
+{"fact_id": "gdpr-requests.ico_notify", "question": "What is the deadline for telling the regulator about a data breach that has to be reported?"}
+{"fact_id": "gdpr-requests.sar_deadline", "question": "How long does the company have to respond when someone asks to see the personal data we hold about them?"}
+{"fact_id": "incident-reporting.hotline_ext", "question": "Which phone extension do I ring for a security emergency?"}
+{"fact_id": "incident-reporting.report_window", "question": "How soon after spotting a possible security problem must I tell someone?"}
+{"fact_id": "incident-reporting.sev1_response", "question": "What is the response time target for the most serious class of security event?"}
+{"fact_id": "laptop-refresh.loan_days", "question": "For how many working days may I borrow a replacement machine while mine is being fixed?"}
+{"fact_id": "laptop-refresh.standard_ram", "question": "How much RAM does the usual developer notebook have?"}
+{"fact_id": "nda-policy.nda_term", "question": "For what period does a typical confidentiality agreement stay in force?"}
+{"fact_id": "nda-policy.nda_turnaround", "question": "How long does the legal team take to review a confidentiality agreement?"}
+{"fact_id": "office-access.afterhours_approver", "question": "Whose sign-off is needed to enter the building outside normal working hours?"}
+{"fact_id": "office-access.lost_badge_fee", "question": "What do I pay if I need a new door pass because I lost mine?"}
+{"fact_id": "office-access.temp_badge_days", "question": "For how many days does a short-term door pass work?"}
+{"fact_id": "overview.head_office", "question": "In which city is the company headquartered?"}
+{"fact_id": "parental-leave.maternity_full_pay", "question": "How many weeks of maternity do you get at your normal salary?"}
+{"fact_id": "parental-leave.shared_notice", "question": "How early do I have to ask if I want to share time off with my partner after a baby?"}
+{"fact_id": "parental-leave.phased_return", "question": "What is the maximum length of a gradual return to work after leave?"}
+{"fact_id": "password-policy.min_length", "question": "What is the shortest passphrase length allowed?"}
+{"fact_id": "payment-terms.payment_run", "question": "On which weekday do suppliers get paid each week?"}
+{"fact_id": "payment-terms.supplier_terms", "question": "By default, how many days do we take to pay a vendor's invoice?"}
+{"fact_id": "probation.probation_length", "question": "How many months does a new hire's trial period last?"}
+{"fact_id": "remote-working.core_hours", "question": "Between which times are people expected to be available to collaborate?"}
+{"fact_id": "remote-working.home_allowance", "question": "How much money do I get once to set up equipment for working at home?"}
+{"fact_id": "travel-booking.hotel_cap_london", "question": "What is the maximum we will pay per night for a hotel in London?"}
+{"fact_id": "visitor-policy.prereg_hours", "question": "How much warning must reception be given before a guest arrives?"}
+{"fact_id": "vpn-access.session_timeout", "question": "How many hours can I stay connected to the remote network before I am logged out?"}
+{"fact_id": "vpn-access.max_devices", "question": "How many of my own devices can I enrol for the secure remote connection?"}
+{"fact_id": "data-retention.table.cctv_footage", "question": "How many days is camera recording from the building stored?"}
+{"fact_id": "data-retention.table.employment_records", "question": "After someone leaves, how long do we keep their personnel files?"}
+{"fact_id": "expense-claims.table.dinner", "question": "What is the most I can claim for an evening meal in a day?"}
+{"fact_id": "purchase-approvals.table.line_manager_limit", "question": "What is the biggest purchase my direct manager can sign off?"}
+{"fact_id": "annual-leave.approval_sla", "question": "How long should I wait for my boss to reply to a holiday request?"}
+{"fact_id": "annual-leave.carry_over_cap", "question": "How many unused holiday days can roll into next year?"}
+{"fact_id": "expense-claims.claim_deadline", "question": "How many days after buying something can I still submit it for reimbursement?"}
+{"fact_id": "expense-claims.mileage_rate", "question": "How much per mile do I get back when I use my own car for work?"}
+{"fact_id": "expense-claims.receipt_threshold", "question": "From what spend onwards do I have to keep proof of purchase?"}
+{"fact_id": "health-safety.fire_drill", "question": "How frequently do we practise evacuating the building?"}
+{"fact_id": "health-safety.accident_report", "question": "How soon must an injury or close call be logged?"}
+{"fact_id": "laptop-refresh.refresh_cycle", "question": "After how many years is a work computer swapped for a new one?"}
+{"fact_id": "laptop-refresh.lost_report", "question": "How quickly do I have to tell IT if my work computer goes missing?"}
+{"fact_id": "password-policy.lockout_attempts", "question": "How many wrong sign-in tries before my account is blocked?"}
+{"fact_id": "password-policy.rotation", "question": "How often am I forced to choose a new password?"}
+{"fact_id": "purchase-approvals.quotes_threshold", "question": "From what spend do we have to compare at least three suppliers' prices?"}
+{"fact_id": "remote-working.office_days", "question": "How many days a week must hybrid staff come into the workplace?"}
+{"fact_id": "remote-working.abroad_notice", "question": "How much warning do I need to give to work from another country?"}

@@ -12,8 +12,8 @@ from pydantic import SecretStr
 
 from eka.config import Settings
 from eka.evals import calibration as cal
+from eka.evals import failures, report, runner
 from eka.evals import golden as gold
-from eka.evals import report, runner
 from eka.evals.generation import run_generation_eval
 from eka.evals.metrics import AccessOracle
 from eka.ingestion.state import StateDb
@@ -23,12 +23,13 @@ from eka.llm.config import LLM_CONFIG, ModelRole, load_llm_config
 from eka.llm.providers import GeminiClient, GroqClient
 from eka.llm.record_replay import RecordReplayClient
 from eka.principals import load_directory
-from eka.retrieval.baseline import DenseRetriever
+from eka.retrieval.factory import DEFAULT_RETRIEVER, RETRIEVER_CHOICES, build_retriever
 from eka.vectorstore.base import IndexSpec
 from eka.vectorstore.qdrant_local import QdrantLocalStore
 
 EVALS_DIR = Path("evals")
 GOLDEN_PATH = EVALS_DIR / gold.GOLDEN_NAME
+PARAPHRASES = EVALS_DIR / "paraphrases.jsonl"
 CASSETTE = EVALS_DIR / "cassettes" / "llm.jsonl"
 THRESHOLDS = EVALS_DIR / "thresholds.json"
 RUNS_DIR = Path("data/evals/runs")
@@ -44,6 +45,7 @@ def add_eval_parser(sub: Any, add_common: Any) -> None:
     bg.add_argument("--truth", type=Path, default=Path("corpus/ground_truth"))
     bg.add_argument("--out", type=Path, default=GOLDEN_PATH)
     bg.add_argument("--seed", type=int, default=2025)
+    bg.add_argument("--paraphrases", type=Path, default=PARAPHRASES)
 
     def split_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--split", choices=("dev", "test", "all"), default="dev")
@@ -52,10 +54,38 @@ def add_eval_parser(sub: Any, add_common: Any) -> None:
         p.add_argument("--corpus", type=Path, default=Path("corpus/synthetic"))
         p.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
         p.add_argument("--limit", type=int, default=None, help="first N cases (smoke runs)")
+        p.add_argument("--retriever", choices=RETRIEVER_CHOICES, default=DEFAULT_RETRIEVER)
 
     r = esub.add_parser("retrieval", help="score retrieval on the golden set")
     add_common(r)
     split_args(r)
+
+    ab = esub.add_parser("ablate", help="run several retriever configurations and compare them")
+    add_common(ab)
+    ab.add_argument("--split", choices=("dev",), default="dev", help="ablations use dev only")
+    ab.add_argument("--golden", type=Path, default=GOLDEN_PATH)
+    ab.add_argument("--corpus", type=Path, default=Path("corpus/synthetic"))
+    ab.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
+    ab.add_argument("--limit", type=int, default=None)
+    ab.add_argument(
+        "--configs",
+        default=",".join(RETRIEVER_CHOICES),
+        help="comma list, run in this order (put memory-hungry ones last)",
+    )
+    ab.add_argument("--append-results", action="store_true", help="log each run in RESULTS.md")
+    ab.add_argument("--results", type=Path, default=Path("RESULTS.md"))
+
+    fl = esub.add_parser(
+        "failures", help="list the cases a metric fails on, across one or more runs"
+    )
+    fl.add_argument("runs", type=Path, nargs="+")
+    fl.add_argument("--metric", default="recall@5")
+    fl.add_argument("--any", action="store_true", help="cases failing in any run (default: all)")
+    fl.add_argument("--golden", type=Path, default=GOLDEN_PATH)
+
+    st = esub.add_parser("strata", help="a metric per stratum, side by side for several runs")
+    st.add_argument("runs", type=Path, nargs="+")
+    st.add_argument("--metric", default="recall@5")
 
     c = esub.add_parser("compare", help="paired bootstrap of run B against run A")
     c.add_argument("run_a", type=Path)
@@ -96,7 +126,7 @@ def add_eval_parser(sub: Any, add_common: Any) -> None:
     cr.add_argument("--out", type=Path, default=report.CALIBRATION_FILE)
 
 
-def _build_stack(args: argparse.Namespace) -> tuple[Any, ...]:
+def _build_stack(args: argparse.Namespace, retriever_name: str | None = None) -> tuple[Any, ...]:
     from eka.cli import index_paths, make_embedder
 
     index_dir, state_path = index_paths(args.data_dir, args.profile)
@@ -106,7 +136,14 @@ def _build_stack(args: argparse.Namespace) -> tuple[Any, ...]:
     store = QdrantLocalStore(index_dir)
     state = StateDb(state_path)
     store.ensure_index(IndexSpec(embedder.model_name, embedder.runtime, embedder.dim))
-    retriever = DenseRetriever(embedder, store, state)
+    retriever = build_retriever(
+        retriever_name or args.retriever,
+        embedder=embedder,
+        store=store,
+        state=state,
+        profile=args.profile,
+        data_dir=args.data_dir,
+    )
     directory = load_directory(args.corpus / "principals.json")
     oracle = AccessOracle(args.corpus / "manifest.jsonl", directory)
     return embedder, store, state, retriever, directory, oracle
@@ -144,7 +181,7 @@ def _live_client(role: ModelRole, settings: Settings) -> LLMClient:
         key = settings.groq_api_key
     else:
         raise SystemExit(f"no live client for provider {role.provider!r}")
-    if key is None:
+    if key is None or not key.get_secret_value().strip():
         env = f"EKA_{role.provider.upper()}_API_KEY"
         raise SystemExit(f"{env} is not set; add it to .env (never commit it)")
     return GeminiClient(key) if role.provider == "gemini" else GroqClient(key)
@@ -163,7 +200,8 @@ def cmd_eval(args: argparse.Namespace) -> int:
         from eka.corpus.calibration import select_cases
 
         keys = {(c["fact_id"], c["variant"]) for c in select_cases(facts, args.seed)}
-        cases = gold.build_golden(facts, keys, args.seed)
+        paraphrases = gold.load_paraphrases(args.paraphrases) if args.paraphrases.exists() else {}
+        cases = gold.build_golden(facts, keys, args.seed, paraphrases)
         version = gold.write_golden(args.out, cases)
         print(f"wrote {len(cases)} cases to {args.out} ({version})")
         strata = sorted({c.stratum for c in cases})
@@ -171,6 +209,17 @@ def cmd_eval(args: argparse.Namespace) -> int:
             dev = sum(1 for c in cases if c.stratum == s and c.split == "dev")
             test = sum(1 for c in cases if c.stratum == s and c.split == "test")
             print(f"  {s:18} dev {dev:3}  test {test:3}")
+        return 0
+
+    if sub == "failures":
+        loaded = [runner.load_run(p) for p in args.runs]
+        golden = {c.id: c for c in gold.load_golden(args.golden)}
+        ids = failures.failing_ids(loaded, args.metric, require_all=not args.any)
+        print(failures.format_failures(loaded, ids, golden, args.metric, require_all=not args.any))
+        return 0
+
+    if sub == "strata":
+        print(failures.format_strata([runner.load_run(p) for p in args.runs], args.metric))
         return 0
 
     if sub == "compare":
@@ -211,6 +260,9 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
     if sub == "calibration-report":
         return _calibration_report(args)
+
+    if sub == "ablate":
+        return _ablate(args)
 
     try:
         cases, version = _cases(args)
@@ -356,3 +408,76 @@ def _calibration_report(args: argparse.Namespace) -> int:
     else:
         print("(add --run and --grades after the grading pass to calibrate the judge)")
     return 0
+
+
+ABLATION_METRICS = ("recall@1", "recall@5", "mrr@10", "ndcg@10")
+
+
+def _ablate(args: argparse.Namespace) -> int:
+    """Each configuration runs on the same dev cases; every one is compared with the first."""
+    names = [n.strip() for n in args.configs.split(",") if n.strip()]
+    unknown = [n for n in names if n not in RETRIEVER_CHOICES]
+    if unknown:
+        print(f"unknown configuration(s): {', '.join(unknown)}", file=sys.stderr)
+        return 2
+    args.unlock_test = False
+    cases, version = _cases(args)
+    runs: list[dict[str, Any]] = []
+    for name in names:
+        embedder, store, state, retriever, directory, oracle = _build_stack(args, name)
+        try:
+            run = runner.run_retrieval_eval(
+                retriever,
+                embedder,
+                cases,
+                oracle=oracle,
+                directory=directory,
+                profile=args.profile,
+                split="dev",
+                golden_version=version,
+                index_counts=state.counts(),
+            )
+        finally:
+            store.close()
+            state.close()
+        run["ablation_config"] = name
+        runner.save_run(run, args.runs_dir)
+        if args.append_results:
+            report.append_to_results(args.results, run)
+        runs.append(run)
+        print(f"ran {name}: {run['run_id']}")
+    base = runs[0]
+    print(f"\nablation on {len(cases)} dev cases, profile {args.profile}; baseline = {names[0]}")
+    print("peak memory is cumulative within one process: configurations run lightest first")
+    header = f"{'config':18}" + "".join(f"{m:>26}" for m in ABLATION_METRICS)
+    print(header + f"{'p95 ms':>9}{'peak MiB':>10}{'leaks':>7}")
+    for name, run in zip(names, runs, strict=True):
+        cells = []
+        for metric in ABLATION_METRICS:
+            mean = run["metrics"][metric]["mean"]
+            if run is base:
+                cells.append(f"{mean:.3f}")
+            else:
+                paired = runner.compare_runs(base, run)["metrics"][metric]
+                d = paired["diff"]
+                cells.append(f"{mean:.3f} {d['mean']:+.3f} [{paired['verdict']}]")
+        p95 = run["latency_ms"]["total"]["p95"]
+        peak = run["peak_memory_mib"]
+        leaks = (
+            run["leaks"]["cases_with_leak"] + run["leaks"]["sweep_leaks"] + run["leaks"]["chunks"]
+        )
+        print(
+            f"{name:18}"
+            + "".join(f"{c:>26}" for c in cells)
+            + f"{p95:>9.1f}{(peak or 0):>10.0f}{leaks:>7}"
+        )
+    distractor = {
+        n: r["metrics"].get("distractor@5", {}).get("mean")
+        for n, r in zip(names, runs, strict=True)
+    }
+    print(f"stale or conflicting document in top 5: {distractor}")
+    return (
+        0
+        if all(r["leaks"]["cases_with_leak"] == 0 and r["leaks"]["sweep_leaks"] == 0 for r in runs)
+        else 1
+    )

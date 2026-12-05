@@ -16,7 +16,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-GOLDEN_NAME = "golden_v1.jsonl"
+GOLDEN_NAME = "golden_v2.jsonl"
+PARAPHRASE_STRATA = frozenset({"answerable", "table_lookup", "version_conflict"})
 TEST_FRACTION = 0.3
 DENY_PREFERENCE = ("bob", "gina")
 
@@ -48,6 +49,8 @@ class GoldenCase(BaseModel):
     #: For access_denied cases: the documents this user must never receive.
     forbidden_uris: tuple[str, ...]
     tags: tuple[str, ...]
+    #: For paraphrase cases: the case whose question was reworded (same evidence and split).
+    paraphrase_of: str | None = None
 
 
 def stratum_of(fact: dict[str, Any], denied: bool = False) -> str:
@@ -136,10 +139,52 @@ def assign_splits(
             case["split"] = "test"
 
 
+def load_paraphrases(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            row = json.loads(line)
+            if row["fact_id"] in out:
+                raise ValueError(f"duplicate paraphrase for {row['fact_id']}")
+            out[row["fact_id"]] = row["question"]
+    return out
+
+
+def _paraphrase_cases(
+    base: list[dict[str, Any]], paraphrases: dict[str, str]
+) -> list[dict[str, Any]]:
+    """Reworded questions with the same evidence. Each inherits its source's split, so a reworded
+    dev question can never carry a test question's evidence into tuning."""
+    by_id = {c["id"]: c for c in base}
+    out: list[dict[str, Any]] = []
+    for fact_id, question in sorted(paraphrases.items()):
+        source = by_id.get(fact_id)
+        if source is None:
+            raise ValueError(f"paraphrase for unknown case {fact_id!r}")
+        if source["stratum"] not in PARAPHRASE_STRATA:
+            raise ValueError(
+                f"{fact_id} is in stratum {source['stratum']!r}, which is not reworded"
+            )
+        if question.strip() == source["question"].strip():
+            raise ValueError(f"paraphrase of {fact_id} is identical to the original")
+        out.append(
+            {
+                **source,
+                "id": f"{fact_id}#para",
+                "stratum": "paraphrase",
+                "question": question,
+                "calibration": False,
+                "paraphrase_of": fact_id,
+            }
+        )
+    return out
+
+
 def build_golden(
     facts: list[dict[str, Any]],
     calibration_keys: set[tuple[str, str]],
     seed: int,
+    paraphrases: dict[str, str] | None = None,
 ) -> list[GoldenCase]:
     """``calibration_keys`` holds (fact_id, variant) pairs from the 30-case labelling sheet."""
     cases: list[dict[str, Any]] = []
@@ -158,6 +203,7 @@ def build_golden(
             keys.add((case["fact_id"], "allowed"))
         case["calibration"] = bool(keys & calibration_keys)
     assign_splits(cases, seed)
+    cases.extend(_paraphrase_cases(cases, paraphrases or {}))
     return [GoldenCase.model_validate(c) for c in cases]
 
 

@@ -18,7 +18,7 @@ from eka.ingestion.chunking import STRATEGIES, ChunkConfig
 from eka.ingestion.pipeline import IngestPipeline
 from eka.ingestion.state import StateDb
 from eka.principals import load_directory, principals_for
-from eka.retrieval.baseline import DenseRetriever
+from eka.retrieval.factory import DEFAULT_RETRIEVER, RETRIEVER_CHOICES, build_retriever
 from eka.sysinfo import peak_memory_mib
 from eka.vectorstore.base import IndexSpec
 from eka.vectorstore.qdrant_local import QdrantLocalStore
@@ -99,6 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
     qry.add_argument("--directory", type=Path, default=DEFAULT_CORPUS / "principals.json")
     qry.add_argument("--top-k", type=int, default=5)
     qry.add_argument("--include-superseded", action="store_true")
+    qry.add_argument("--retriever", choices=RETRIEVER_CHOICES, default=DEFAULT_RETRIEVER)
 
     stat = sub.add_parser("status", help="show index and sync state")
     _add_common(stat)
@@ -232,7 +233,14 @@ def cmd_query(args: argparse.Namespace) -> int:
     try:
         # Refuses to query an index that was built with a different embedder.
         store.ensure_index(IndexSpec(embedder.model_name, embedder.runtime, embedder.dim))
-        retriever = DenseRetriever(embedder, store, state)
+        retriever = build_retriever(
+            args.retriever,
+            embedder=embedder,
+            store=store,
+            state=state,
+            profile=args.profile,
+            data_dir=args.data_dir,
+        )
         result = retriever.retrieve(
             args.question, principals, args.top_k, current_only=not args.include_superseded
         )

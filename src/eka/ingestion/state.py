@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS documents (
@@ -66,6 +67,12 @@ CREATE TABLE IF NOT EXISTS near_duplicates (
   distance INTEGER NOT NULL,
   PRIMARY KEY (doc_a, doc_b)
 );
+CREATE TABLE IF NOT EXISTS chunk_payloads (
+  chunk_id TEXT PRIMARY KEY,
+  doc_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payloads_doc ON chunk_payloads(doc_id);
 CREATE TABLE IF NOT EXISTS sync_runs (
   run_id TEXT PRIMARY KEY,
   started TEXT NOT NULL,
@@ -73,6 +80,25 @@ CREATE TABLE IF NOT EXISTS sync_runs (
   report_json TEXT
 );
 """
+
+
+FTS_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+  text, title, chunk_id UNINDEXED, doc_id UNINDEXED, tokenize = 'porter unicode61'
+);
+"""
+
+
+class KeywordIndexUnavailableError(Exception):
+    """This SQLite build has no FTS5, so keyword search cannot run."""
+
+
+@dataclass(frozen=True)
+class KeywordHit:
+    chunk_id: str
+    score: float
+    payload: dict[str, Any]
+    acl: tuple[str, ...]
 
 
 def utcnow() -> datetime:
@@ -98,6 +124,11 @@ class StateDb:
         self._conn = sqlite3.connect(str(path) if path else ":memory:")
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(SCHEMA)
+        self.keyword_enabled = True
+        try:
+            self._conn.executescript(FTS_SCHEMA)
+        except sqlite3.OperationalError:
+            self.keyword_enabled = False
 
     def close(self) -> None:
         self._conn.close()
@@ -185,6 +216,7 @@ class StateDb:
             "parents": one("SELECT COUNT(*) FROM parents"),
             "dlq": one("SELECT COUNT(*) FROM dlq"),
             "near_duplicate_pairs": one("SELECT COUNT(*) FROM near_duplicates"),
+            "keyword_chunks": self.keyword_count(),
         }
 
     def get_parent(self, parent_id: str) -> tuple[str, str] | None:
@@ -192,6 +224,80 @@ class StateDb:
             "SELECT text, locator FROM parents WHERE parent_id = ?", (parent_id,)
         ).fetchone()
         return (row["text"], row["locator"]) if row else None
+
+    # ---- keyword index (FTS5, ADR-003) ----------------------------------------------
+
+    def keyword_replace(
+        self, conn: sqlite3.Connection, doc_id: str, rows: list[tuple[str, str, str, str]]
+    ) -> None:
+        """Replace one document's keyword rows. ``rows`` are (chunk_id, title, text, payload_json).
+        Call inside the same transaction that rewrites the document's chunks."""
+        self.keyword_delete_doc(conn, doc_id)
+        conn.executemany(
+            "INSERT INTO chunk_payloads (chunk_id, doc_id, payload_json) VALUES (?, ?, ?)",
+            [(cid, doc_id, payload) for cid, _t, _x, payload in rows],
+        )
+        if self.keyword_enabled:
+            conn.executemany(
+                "INSERT INTO chunks_fts (text, title, chunk_id, doc_id) VALUES (?, ?, ?, ?)",
+                [(text, title, cid, doc_id) for cid, title, text, _p in rows],
+            )
+
+    def keyword_delete_doc(self, conn: sqlite3.Connection, doc_id: str) -> None:
+        conn.execute("DELETE FROM chunk_payloads WHERE doc_id = ?", (doc_id,))
+        if self.keyword_enabled:
+            conn.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
+
+    def keyword_count(self) -> int:
+        if not self.keyword_enabled:
+            return 0
+        return int(self._conn.execute("SELECT COUNT(*) FROM chunks_fts").fetchone()[0])
+
+    def keyword_search(
+        self,
+        match: str,
+        principals: frozenset[str],
+        limit: int,
+        current_only: bool = True,
+        departments: tuple[str, ...] | None = None,
+    ) -> list[KeywordHit]:
+        """BM25 over chunks. Access, currency and department predicates are in the same SQL
+        statement as the match, so they apply before ranking and limiting."""
+        if not self.keyword_enabled:
+            raise KeywordIndexUnavailableError("this SQLite build has no FTS5")
+        if not match or not principals:
+            return []
+        marks = ",".join("?" for _ in principals)
+        # Only "?" placeholders are interpolated; every value travels as a bound parameter.
+        sql = (
+            "SELECT chunk_payloads.chunk_id AS chunk_id, chunk_payloads.payload_json AS payload, "  # noqa: S608
+            "documents.acl_json AS acl, documents.is_current AS is_current, "
+            "bm25(chunks_fts) AS rank "
+            "FROM chunks_fts "
+            "JOIN documents ON documents.doc_id = chunks_fts.doc_id "
+            "JOIN chunk_payloads ON chunk_payloads.chunk_id = chunks_fts.chunk_id "
+            "WHERE chunks_fts MATCH ? AND documents.status = 'active' "
+            f"AND EXISTS (SELECT 1 FROM json_each(documents.acl_json) WHERE value IN ({marks}))"
+        )
+        params: list[Any] = [match, *sorted(principals)]
+        if current_only:
+            sql += " AND documents.is_current = 1"
+        if departments:
+            sql += f" AND documents.department IN ({','.join('?' for _ in departments)})"
+            params.extend(departments)
+        sql += " ORDER BY rank, chunk_payloads.chunk_id LIMIT ?"
+        params.append(limit)
+        hits: list[KeywordHit] = []
+        for row in self._conn.execute(sql, params):
+            payload: dict[str, Any] = json.loads(row["payload"])
+            payload["is_current"] = bool(row["is_current"])
+            # FTS5 bm25() is lower-is-better and negative; flip it so bigger means closer.
+            hits.append(
+                KeywordHit(
+                    row["chunk_id"], -float(row["rank"]), payload, tuple(json.loads(row["acl"]))
+                )
+            )
+        return hits
 
     # ---- dead-letter queue ----------------------------------------------------------
 

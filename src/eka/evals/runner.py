@@ -20,7 +20,7 @@ from eka.principals import Directory, principals_for
 from eka.retrieval.baseline import RetrievalResult
 from eka.sysinfo import peak_memory_mib
 
-RETRIEVER_NAME = "dense-v1"
+DEFAULT_RETRIEVER_NAME = "dense-v1"
 HIGHER_IS_BETTER = {"distractor@5": False}
 GATE_METRICS = ("recall@5", f"mrr@{MAX_K}", f"ndcg@{MAX_K}")
 TEST_LOG = Path("evals/test_access.log")
@@ -148,25 +148,26 @@ def run_retrieval_eval(
     started = time.perf_counter()
     case_records: list[dict[str, Any]] = []
     totals: list[float] = []
-    embeds: list[float] = []
-    searches: list[float] = []
+    stage_times: dict[str, list[float]] = defaultdict(list)
     leak_chunks = 0
     leak_cases = 0
     acl_dropped = 0
+    collapsed_total = 0
     for case in cases:
         principals = principals_for(directory.get(case.ask_as))
         t0 = time.perf_counter()
         result = retriever.retrieve(case.question, principals, MAX_K, current_only=current_only)
         total_ms = (time.perf_counter() - t0) * 1000
         totals.append(total_ms)
-        embeds.append(timer.last_ms)
-        searches.append(max(total_ms - timer.last_ms, 0.0))
+        for stage, ms in result.timings_ms.items():
+            stage_times[stage].append(ms)
         uris = [c.uri for c in result.chunks]
         leaked = oracle.leaked(uris, case.ask_as)
         forbidden = sorted(set(case.forbidden_uris) & set(uris))
         leak_chunks += sum(1 for u in uris if u in set(leaked) | set(forbidden))
         leak_cases += 1 if leaked or forbidden else 0
         acl_dropped += result.acl_dropped
+        collapsed_total += result.collapsed
         ranked = collapse_to_documents(uris)
         case_records.append(
             {
@@ -194,8 +195,9 @@ def run_retrieval_eval(
             means[name] = sum(vals) / len(vals)
         by_stratum[stratum] = {"cases": len(members), "means": means}
 
+    describe = getattr(retriever, "describe", None)
     system = {
-        "retriever": RETRIEVER_NAME,
+        **(describe() if callable(describe) else {"retriever": DEFAULT_RETRIEVER_NAME}),
         "profile": profile,
         "embedder": timer.model_name,
         "embedder_runtime": timer.runtime,
@@ -226,10 +228,10 @@ def run_retrieval_eval(
             "sweep_leaks": sweep["leaks"],
         },
         "latency_ms": {
-            "embed": _latency(embeds),
-            "search_and_recheck": _latency(searches),
+            **{stage: _latency(vals) for stage, vals in sorted(stage_times.items())},
             "total": _latency(totals),
         },
+        "duplicates_collapsed": collapsed_total,
         "elapsed_s": round(time.perf_counter() - started, 2),
         "peak_memory_mib": peak_memory_mib(),
         "cases": case_records,
@@ -268,7 +270,16 @@ def save_run(run: dict[str, Any], out_dir: Path) -> Path:
 
 
 def load_run(path: Path) -> dict[str, Any]:
-    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        hint = (
+            " (angle brackets such as <dense> are placeholders: use a file name printed by `eval`)"
+        )
+        raise SystemExit(
+            f"cannot read run file {path}: {exc.strerror}{hint if '<' in str(path) else ''}"
+        ) from exc
+    data: dict[str, Any] = json.loads(text)
     return data
 
 
@@ -324,6 +335,7 @@ def thresholds_from_run(run: dict[str, Any]) -> dict[str, Any]:
     return {
         "from_run": run["run_id"],
         "profile": run["profile"],
+        "retriever": run["system"].get("retriever", DEFAULT_RETRIEVER_NAME),
         "golden_version": run["golden"]["version"],
         "git_sha": run["git_sha"],
         "min": {name: run["metrics"][name]["lo"] for name in GATE_METRICS},
@@ -343,6 +355,11 @@ def check_gate(run: dict[str, Any], thresholds: dict[str, Any] | None) -> list[s
         problems.append(
             f"golden set changed ({thresholds['golden_version']} -> {run['golden']['version']}); "
             "re-baseline and regenerate thresholds"
+        )
+    expected = thresholds.get("retriever", DEFAULT_RETRIEVER_NAME)
+    if expected != run["system"].get("retriever", DEFAULT_RETRIEVER_NAME):
+        problems.append(
+            f"thresholds are for retriever {expected}, run used {run['system'].get('retriever')}"
         )
     if thresholds["profile"] != run["profile"]:
         problems.append(f"thresholds are for {thresholds['profile']}, run used {run['profile']}")

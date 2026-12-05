@@ -322,3 +322,16 @@ def test_a_judge_that_returns_garbage_is_counted_and_excluded(
     assert run["judge_errors"] > 0
     assert "faithful" not in run["metrics"]
     assert any(c["judge_error"] for c in run["cases"])
+
+
+def test_a_gate_run_with_a_different_retriever_than_the_thresholds_fails(harness: Harness) -> None:
+    run = harness.retrieval()
+    run["reportable"] = True
+    thresholds = runner.thresholds_from_run(run)
+    assert thresholds["retriever"] == "dense-v1"
+    other = json.loads(json.dumps(run))
+    other["system"]["retriever"] = "hybrid-v1"
+    problems = runner.check_gate(other, thresholds)
+    assert any("thresholds are for retriever dense-v1" in p for p in problems)
+    legacy = {k: v for k, v in thresholds.items() if k != "retriever"}  # written before Phase 3
+    assert runner.check_gate(run, legacy) == []

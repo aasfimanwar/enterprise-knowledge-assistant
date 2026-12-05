@@ -79,6 +79,8 @@ jobs:
       - run: uv sync --frozen --all-extras
       - name: Index the synthetic corpus (downloads bge-small)
         run: uv run eka ingest --profile lite --corpus corpus/synthetic
+      # Uses the default retriever (hybrid) and golden v2; evals/thresholds.json must be for both
+      # (ADR-019, ADR-020). A mismatch fails the gate on purpose.
       - name: Retrieval and access-leak gate on the dev split
         run: uv run eka eval gate --profile lite
       - name: Generation replay (fails on any recording miss, never calls a model)

@@ -403,6 +403,107 @@ Defend it: a metric nobody has checked against a person is a guess with a decima
 
 ---
 
+## ADR-019: Hybrid retrieval, fusion, duplicate collapse and the reranker
+Status: Proposed (approve at the Phase 3 gate, after the LITE ablation run). Date: 2026-11-30.
+
+**Context.** ADR-003 chose SQLite FTS5 for BM25, but Phase 1 only checked that FTS5 works
+(`eka doctor`); no keyword index was built. ADR-010 left open whether `BAAI/bge-reranker-base`
+exists in fastembed, and ADR-012 deferred duplicate collapse to this phase.
+
+**Decision.**
+- **Keyword index.** An FTS5 table (`porter unicode61`) and a payload table live in the same state
+  database, written in the same transaction as the chunk rows, and removed when a document is edited
+  or deleted. Access, currency and department predicates are in the SQL statement that runs the
+  match, so they apply before ranking and limiting. The query is every non-stopword term quoted and
+  joined with OR (quoting makes hostile text inert; BM25 lets rare terms dominate). `ingest` schema
+  version 2 re-indexes every document once, so an existing index upgrades itself; querying a stale
+  index fails with an instruction instead of returning nothing.
+- **Fusion.** Reciprocal rank fusion, score = sum of 1/(60 + rank), over the top 30 of each first
+  stage. The constant is the one from the RRF paper and is deliberately not tuned on dev; it is
+  recorded with every run so it can be ablated later.
+- **Duplicates.** After access filtering and before truncation, chunks with identical normalised
+  text collapse to the best-ranked one, so copies never fill slots and a copy the caller cannot see
+  never hides one they can. Documents are not deduplicated at ingestion (ADR-012).
+- **Reranker.** A cross-encoder rescored the top 20 fused chunks on chunk text alone. LITE is
+  `Xenova/ms-marco-MiniLM-L-6-v2` (the fastembed id for the model ADR-004 named; the profile file
+  had a Hugging Face id fastembed does not use). FULL is `BAAI/bge-reranker-base`; fastembed
+  lists it, which closes the ADR-010 check.
+- **Ablation protocol.** `eka eval ablate` runs `dense`, `bm25`, `hybrid`, `hybrid-nocollapse` and
+  `hybrid-rerank` on the dev split, lightest first, and compares each with the dense baseline using
+  the paired bootstrap. Every configuration must also show zero access leaks. The default
+  retriever stays `dense` until a LITE ablation shows a winner; choosing one is a recorded decision
+  that regenerates thresholds. The CI gate refuses thresholds written for a different retriever.
+
+**Rejected.** Tuning the RRF constant or pool size on dev before reporting (it spends the dev split
+and a 115-case set cannot support the extra comparisons); learned fusion weights; `bm25s` (ADR-003
+kept it only as a candidate); expanding hits to their parent chunks (not in the Phase 3 brief).
+
+**Consequences.** The corpus is templated, so BM25 is likely to look better than it would on
+real prose; the ablation says how this system behaves, not how hybrid search behaves in general. The
+reranker adds model memory and tens to hundreds of milliseconds on CPU; both are measured and
+recorded per stage, not assumed.
+
+**Measured outcome (LITE, golden v1, 115 dev cases, 2026-11-30).** All four non-dense configurations
+beat dense on most metrics with intervals that exclude zero, and every configuration had zero access
+leaks. BM25, hybrid and hybrid+rerank are not distinguishable from each other (every paired
+interval crosses zero; for example hybrid against BM25 on MRR@10 is -0.029 [-0.064, +0.003]). The
+reranker added about 1.9 s at p95 and about 540 MiB for no demonstrated gain, so it stays optional.
+Duplicate collapse changed no retrieval metric. The stale-or-conflicting rate was 0.167 in every
+configuration. The default stayed `dense` until golden v2 (ADR-020) could separate the others.
+
+**Measured outcome on golden v2 (LITE, 157 dev cases, 2026-12-05).** With the paraphrases included,
+BM25's advantage over dense shrank to recall@1 only (MRR@10 and nDCG@10 became "no claim"), while
+hybrid improved recall@1 (+0.139), MRR@10 (+0.078) and nDCG@10 (+0.045) with intervals that exclude
+zero. Hybrid+rerank improved the same three but added about 2.3 s at p95 and about 510 MiB. Zero access
+leaks in every configuration; the stale-or-conflicting rate stayed identical across all five
+(0.114). **Decision: the default retriever is `hybrid` (no reranker).** The paired hybrid-against-BM25
+comparison is not yet part of this record. Reversible: `--retriever` selects any configuration, and
+the CI gate checks thresholds against the retriever it runs.
+
+Defend it: every stage is filtered by access before it ranks, every choice is recorded with the run,
+and nothing is called better without an interval that excludes zero.
+
+---
+
+## ADR-020: Golden v2, a paraphrase stratum, and failure listing
+Status: Proposed (approve at the Phase 3 gate). Date: 2026-11-30.
+
+**Context.** The ablation could not separate BM25 from hybrid retrieval. The questions in golden v1
+reuse the documents' own wording, which favours keyword matching and says nothing about whether
+semantic retrieval earns its cost. The same four cases may also be defeating every configuration.
+
+**Decision.**
+- `evals/golden_v2.jsonl` is golden v1 plus 56 *paraphrase* cases: hand-written rewordings of
+  answerable, table and version-conflict questions (`evals/paraphrases.jsonl`), for example "annual
+  leave" asked as "paid time off". Evidence, expected value and distractors are copied from the
+  source case; only the question changes. The paraphrases were written to avoid the documents'
+  vocabulary and are reviewed by the project owner before use.
+- Each paraphrase inherits the split of its source, so a reworded dev question can never carry a
+  test question's evidence into tuning. Tests check each is a real rewording (content-word overlap
+  at most 0.4), never contains the answer, and points at an eligible source case.
+- Golden v1 stays in the repository unchanged (its hash is asserted by a test) so every earlier run
+  remains reproducible. All 166 v1 cases keep their text and split in v2.
+- The CI gate stays pinned to golden v1 and the dense thresholds until a default retriever is chosen
+  on golden v2; then thresholds are regenerated once and the pin is removed.
+- `eka eval failures` lists the cases a metric fails in every run (or any run), with the question,
+  the evidence and what each retriever returned, so a shared failure is visible instead of inferred.
+
+**Rejected.** An automatic synonym substitution (brittle and hard to review); model-written
+paraphrases (the generator and judge are not calibrated yet and the cassette is empty); adding the
+recency or authority tie-break before the failing cases are seen.
+
+**Outcome.** It did what it was built for: the keyword advantage that golden v1 showed did not
+survive reworded questions. See the v2 outcome in ADR-019.
+
+**Consequences.** The paraphrases are written by the same author as the corpus, so they test
+vocabulary mismatch, not every kind of rewording. 56 cases make the paraphrase stratum large enough
+for a paired comparison, but not for per-department claims.
+
+Defend it: the test that decides between keyword and semantic retrieval is the one the first golden
+set could not run.
+
+---
+
 ## Planned ADRs
 
 Phase 3: reranker model ids and top-k, chunk-level collapse of duplicates, RRF constant.

@@ -1,6 +1,6 @@
 # Architecture (Phase 0)
 
-Status: Phases 1 and 2 are built (ingestion, baseline dense retrieval, evaluation harness, record/replay
+Status: Phases 1 to 3 are built (ingestion, dense and hybrid retrieval, evaluation harness, record/replay
 LLM layer); everything else is design, labelled with the phase that builds it. Decisions and rejected alternatives live in
 [DECISIONS.md](../DECISIONS.md).
 
@@ -199,3 +199,23 @@ flowchart LR
 - The test split cannot be run without `--unlock-test`, and every use is logged.
 - Phase 3 reuses this: a new retriever is one object with a `retrieve()` method, and `eka eval
   compare` shows whether it beats the dense baseline with an interval that excludes zero.
+
+## 8. Phase 3 as built: hybrid retrieval
+
+```mermaid
+flowchart LR
+  Q["question + caller principals"] --> D["dense: bge-small<br/>vector store, ACL inside"]
+  Q --> K["keyword: BM25 over FTS5<br/>ACL, currency, department in the same SQL"]
+  D -->|top 30| F["RRF fusion<br/>1 / (60 + rank)"]
+  K -->|top 30| F
+  F --> C["collapse identical chunks<br/>after access filtering"]
+  C --> R["cross-encoder rerank<br/>top 20 (optional)"]
+  R --> OUT["top k with per-stage timings"]
+  C --> OUT
+```
+
+- Both first stages filter by access before ranking; the dense stage also re-checks the
+  source-of-truth ACL, and the keyword stage re-checks the ACL it read in the same query.
+- `eka eval ablate` compares `dense`, `bm25`, `hybrid`, `hybrid-nocollapse` and `hybrid-rerank` on the
+  dev split. `eka query --retriever ...` runs any of them by hand.
+- The keyword index is written with the chunks, so it is always as fresh as the vector index.

@@ -59,3 +59,12 @@ natively. Fix: `Dockerfile.verify` and a `verify` compose profile run the CI che
 a 387 MiB peak. Lesson: write "what a correct result looks like" before asking for a run. The
 `gina` query was described as returning nothing; it correctly returns the five documents a
 contractor may see and none of the restricted ones, which is what the leak tests assert.
+
+## 2026-11-30: ADR-003 was only half built until Phase 3
+
+ADR-003 said SQLite FTS5 provides BM25, but Phase 1 only built the check in `eka doctor`; no keyword
+index existed. Found while starting Phase 3. Lesson: when an ADR names a capability, the phase that
+claims it needs a test that fails without it. The new tests assert the keyword rows exist, track
+edits and deletions, and that a stale index fails with an instruction. The same pass found that the
+LITE reranker id in the profile file was a Hugging Face name fastembed does not accept; the fastembed
+id is `Xenova/ms-marco-MiniLM-L-6-v2`.

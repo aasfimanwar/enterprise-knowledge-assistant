@@ -23,6 +23,11 @@ def _lat(block: dict[str, float | None]) -> str:
     return f"{f(block['p50'])} / {f(block['p95'])} / {f(block['p99'])} ms"
 
 
+def _config_summary(system: dict[str, Any]) -> str:
+    keys = ("retriever", "embedder", "reranker", "candidate_pool", "rrf_k", "collapse_duplicates")
+    return ", ".join(f"{k}={system[k]}" for k in keys if k in system)
+
+
 def judge_calibration_status(run: dict[str, Any], path: Path = CALIBRATION_FILE) -> str:
     if not path.exists():
         return "NOT calibrated: no human comparison yet, so judge metrics are unvalidated."
@@ -46,7 +51,7 @@ def format_entry(run: dict[str, Any]) -> str:
         f"### {run['run_id']} ({run['created'][:10]})",
         f"- Git SHA: {run['git_sha']}",
         f"- Profile: {run['profile'].upper()}",
-        f"- Config hash: {run['config_hash']} ({run['system'].get('embedder', '')})",
+        f"- Config hash: {run['config_hash']} ({_config_summary(run['system'])})",
         f"- Dataset: {run['golden']['version']}, split {run['golden']['split']} "
         f"({run['golden']['cases']} cases)",
     ]
@@ -65,10 +70,14 @@ def format_entry(run: dict[str, Any]) -> str:
             f"(ACL re-check dropped {lk['acl_dropped']})"
         )
         lat = run["latency_ms"]
+        stages = "; ".join(f"{name} {_lat(lat[name])}" for name in lat if name != "total")
         lines.append(
-            f"- Latency p50 / p95 / p99: embed {_lat(lat['embed'])}; search and ACL re-check "
-            f"{_lat(lat['search_and_recheck'])}; total {_lat(lat['total'])}"
+            f"- Latency p50 / p95 / p99: total {_lat(lat['total'])}"
+            + (f" ({stages})" if stages else "")
         )
+        if run.get("duplicates_collapsed"):
+            collapsed = run["duplicates_collapsed"]
+            lines.append(f"- Duplicate chunks collapsed after access filtering: {collapsed}")
     else:
         m = run["metrics"]
         names = (

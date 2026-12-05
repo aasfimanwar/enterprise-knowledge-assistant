@@ -124,3 +124,57 @@ Judge calibration: finish the 30-case labelling, then
 `eka eval calibration-report --labels ... --key ...`, then
 `eka eval grading-sheet <generation-run> --key ...`, grade the answers, and run
 `eka eval calibration-report ... --run <generation-run> --grades <graded csv>`.
+
+## 8. Hybrid retrieval and the ablation (Phase 3), through Docker
+
+Rebuild the image, then re-ingest once: the keyword index is new, so the first ingest after
+upgrading re-indexes every document (about 40 seconds on LITE).
+
+```powershell
+docker compose --profile tools build cli
+docker compose --profile tools run --rm cli ingest --profile lite --corpus corpus/synthetic
+docker compose --profile tools run --rm cli status --profile lite
+docker compose --profile tools run --rm cli eval ablate --profile lite
+```
+
+`status` should show `keyword_chunks` equal to `chunks` (286). `ablate` runs five configurations on the
+dev split, lightest first, and prints each against the dense baseline. Add `--append-results` to log
+each run in `RESULTS.md`. Peak memory is cumulative inside one run, which is why they go lightest first.
+
+Try one by hand:
+
+```powershell
+docker compose --profile tools run --rm cli query "How many days of annual leave do UK employees get?" --as bob --retriever hybrid-rerank
+```
+
+After you choose a retriever, regenerate the CI floors for it (`eval thresholds <run>`) and tell me,
+so the default and the gate change together.
+
+## 9. Golden v2 and the failing-case list (ADR-020)
+
+```powershell
+docker compose --profile tools build cli
+docker compose --profile tools run --rm cli eval ablate --profile lite --append-results
+docker compose --profile tools run --rm cli eval failures data/evals/runs/<dense-run>.json data/evals/runs/<bm25-run>.json data/evals/runs/<hybrid-run>.json --metric recall@5
+docker compose --profile tools run --rm cli eval failures data/evals/runs/<dense-run>.json data/evals/runs/<bm25-run>.json --metric distractor@5
+```
+
+`ablate` now defaults to golden v2, so its runs are not comparable with the v1 runs already in
+`RESULTS.md`; the two golden hashes are recorded with every entry. Run records now carry the git
+commit, because the container can see `.git` read-only.
+
+## 10. Make hybrid the default and regenerate the CI floors
+
+The default retriever is now `hybrid`. The CI gate checks `evals/thresholds.json`, which must be for the
+same retriever and golden set, so regenerate it from the hybrid run on golden v2 and commit it with the
+code. Use the file names `ablate` printed (the ones below are from the 2026-12-05 run):
+
+```powershell
+docker compose --profile tools run --rm cli eval strata data/evals/runs/retrieval-lite-dev-20261205-164954-27600bd202.json data/evals/runs/retrieval-lite-dev-20261205-164956-674932f14e.json data/evals/runs/retrieval-lite-dev-20261205-165015-7a2aec1b51.json --metric recall@5
+docker compose --profile tools run --rm cli eval compare data/evals/runs/retrieval-lite-dev-20261205-164956-674932f14e.json data/evals/runs/retrieval-lite-dev-20261205-165015-7a2aec1b51.json
+docker compose --profile tools run --rm cli eval failures data/evals/runs/retrieval-lite-dev-20261205-164954-27600bd202.json data/evals/runs/retrieval-lite-dev-20261205-164956-674932f14e.json data/evals/runs/retrieval-lite-dev-20261205-165015-7a2aec1b51.json --metric distractor@5
+docker compose --profile tools run --rm cli eval thresholds data/evals/runs/retrieval-lite-dev-20261205-165015-7a2aec1b51.json
+docker compose --profile tools run --rm cli eval gate --profile lite
+```
+
+The gate should pass. Commit `evals/thresholds.json` in the same commit as the code change.

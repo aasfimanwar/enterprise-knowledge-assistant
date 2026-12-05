@@ -5,13 +5,6 @@
 #   docker compose --profile verify run --rm --build verify
 # Only start what the current phase needs. Memory caps below are enforced by
 # tests/unit/test_compose_guardrails.py against the ~3 GB WSL2 budget.
-# One-command start:  docker compose --profile core up --build --wait
-# CLI in a container (if Windows blocks native wheels):
-#   docker compose --profile tools run --rm cli doctor
-# Lint, types, tests and self-check in a container (same checks as CI):
-#   docker compose --profile verify run --rm --build verify
-# Only start what the current phase needs. Memory caps below are enforced by
-# tests/unit/test_compose_guardrails.py against the ~3 GB WSL2 budget.
 name: eka
 
 services:
@@ -78,6 +71,8 @@ services:
       - ./data:/work/data
       - ./evals:/work/evals
       - ./RESULTS.md:/work/RESULTS.md
+      # Read-only, so run records can carry the commit they were made at.
+      - ./.git:/work/.git:ro
       - ./config:/app/config:ro
     mem_limit: 2048m
 

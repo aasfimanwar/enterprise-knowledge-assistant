@@ -32,7 +32,8 @@ from eka.vectorstore.base import IndexSpec, VectorRecord, VectorStore
 log = logging.getLogger(__name__)
 
 #: Bump when the stored payload shape changes, to force a re-index.
-INGEST_SCHEMA_VERSION = 1
+# 2: the keyword (FTS5) index was added; changing it re-indexes every document once.
+INGEST_SCHEMA_VERSION = 2
 EMBED_BATCH = 64
 NEAR_DUPLICATE_MAX_DISTANCE = 3
 
@@ -244,6 +245,14 @@ class IngestPipeline:
         with self.state.transaction() as conn:
             conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
             conn.execute("DELETE FROM parents WHERE doc_id = ?", (doc_id,))
+            self.state.keyword_replace(
+                conn,
+                doc_id,
+                [
+                    (r.id, title, str(r.payload["text"]), json.dumps(r.payload, sort_keys=True))
+                    for r in records
+                ],
+            )
             conn.executemany(
                 "INSERT INTO chunks (chunk_id, doc_id, ordinal) VALUES (?, ?, ?)",
                 [(r.id, doc_id, i) for i, r in enumerate(records)],
@@ -297,6 +306,7 @@ class IngestPipeline:
             with self.state.transaction() as conn:
                 conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
                 conn.execute("DELETE FROM parents WHERE doc_id = ?", (doc_id,))
+                self.state.keyword_delete_doc(conn, doc_id)
                 conn.execute(
                     "UPDATE documents SET status = 'deleted', chunk_count = 0, last_synced = ? "
                     "WHERE doc_id = ?",

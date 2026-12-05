@@ -9,7 +9,7 @@ from eka.cli import main
 
 ROOT = Path(__file__).resolve().parents[2]
 CORPUS = ROOT / "corpus" / "synthetic"
-GOLDEN = ROOT / "evals" / "golden_v1.jsonl"
+GOLDEN = ROOT / "evals" / "golden_v2.jsonl"
 
 
 @pytest.fixture(scope="module")
@@ -105,3 +105,114 @@ def test_results_entry_prints_without_touching_the_file(
     with pytest.raises(ValueError, match="stand-in"):
         main(["eval", "results-entry", str(run_file), "--append", "--results", str(results)])
     assert json.loads(run_file.read_text(encoding="utf-8"))["reportable"] is False
+
+
+def test_ablate_runs_each_configuration_and_compares_it_with_the_first(
+    data_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = [
+        "eval", "ablate", "--profile", "hashing", "--data-dir", str(data_dir),
+        "--corpus", str(CORPUS), "--golden", str(GOLDEN), "--runs-dir", str(tmp_path),
+        "--configs", "dense,bm25,hybrid",
+    ]  # fmt: skip
+    assert main(args) == 0
+    out = capsys.readouterr().out
+    for name in ("dense", "bm25", "hybrid"):
+        assert f"ran {name}:" in out
+    assert "baseline = dense" in out and "recall@5" in out and "p95 ms" in out
+    runs = [json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.glob("retrieval-*.json")]
+    assert sorted(r["ablation_config"] for r in runs) == ["bm25", "dense", "hybrid"]
+    assert len({r["system"]["retriever"] for r in runs}) == 3
+    bm25 = next(r for r in runs if r["ablation_config"] == "bm25")
+    assert "keyword_search" in bm25["latency_ms"]
+    hybrid = next(r for r in runs if r["ablation_config"] == "hybrid")
+    assert {"dense_embed", "bm25_keyword_search", "fuse"} <= set(hybrid["latency_ms"])
+    assert hybrid["system"]["rrf_k"] == 60 and hybrid["system"]["candidate_pool"] == 30
+
+
+def test_ablate_rejects_unknown_configurations(
+    data_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(["eval", "ablate", *base(data_dir, tmp_path)[:-2], "--configs", "dense,magic"])
+    assert code == 2
+    assert "unknown configuration" in capsys.readouterr().err
+
+
+def test_ablation_results_cannot_enter_results_md_from_a_stand_in_embedder(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    results = tmp_path / "RESULTS.md"
+    results.write_text("## LITE runs\n\nNo runs yet.\n", encoding="utf-8")
+    argv = [
+        "eval", "ablate", "--profile", "hashing", "--data-dir", str(data_dir),
+        "--corpus", str(CORPUS), "--golden", str(GOLDEN), "--runs-dir", str(tmp_path),
+        "--configs", "dense", "--append-results", "--results", str(results),
+    ]  # fmt: skip
+    with pytest.raises(ValueError, match="stand-in"):
+        main(argv)
+    assert "No runs yet." in results.read_text(encoding="utf-8")
+
+
+def test_retrieval_run_records_the_chosen_retriever(data_dir: Path, tmp_path: Path) -> None:
+    assert (
+        main(
+            ["eval", "retrieval", *base(data_dir, tmp_path), "--retriever", "bm25", "--limit", "20"]
+        )
+        == 0
+    )
+    run = json.loads(next(tmp_path.glob("retrieval-*.json")).read_text(encoding="utf-8"))
+    assert run["system"]["retriever"] == "bm25-v1"
+
+
+def test_query_command_accepts_every_retriever(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("dense", "bm25", "hybrid"):
+        code = main(
+            ["query", "How many days of annual leave do UK employees get?", "--as", "bob",
+             "--profile", "hashing", "--data-dir", str(data_dir),
+             "--directory", str(CORPUS / "principals.json"), "--retriever", name]
+        )  # fmt: skip
+        assert code == 0, name
+    assert "result(s)" in capsys.readouterr().out
+
+
+def test_failures_command_lists_the_cases_a_metric_fails_in_every_run(
+    data_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for retriever in ("dense", "bm25"):
+        main(["eval", "retrieval", *base(data_dir, tmp_path), "--retriever", retriever])
+    runs = sorted(str(p) for p in tmp_path.glob("retrieval-*.json"))
+    capsys.readouterr()
+    assert main(["eval", "failures", *runs, "--metric", "recall@5", "--golden", str(GOLDEN)]) == 0
+    out = capsys.readouterr().out
+    assert "fail recall@5 in every one of 2 run(s)" in out
+    assert (
+        main(
+            [
+                "eval",
+                "failures",
+                *runs,
+                "--metric",
+                "distractor@5",
+                "--any",
+                "--golden",
+                str(GOLDEN),
+            ]
+        )
+        == 0
+    )
+    assert "any of 2 run(s)" in capsys.readouterr().out
+
+
+def test_strata_command_prints_one_row_per_stratum(
+    data_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for retriever in ("dense", "hybrid"):
+        main(["eval", "retrieval", *base(data_dir, tmp_path), "--retriever", retriever])
+    runs = sorted(str(p) for p in tmp_path.glob("retrieval-*.json"))
+    capsys.readouterr()
+    assert main(["eval", "strata", *runs, "--metric", "recall@5"]) == 0
+    out = capsys.readouterr().out
+    assert "recall@5 by stratum" in out and "paraphrase" in out and "answerable" in out
+    assert "dense-v1" in out and "hybrid-v1" in out
