@@ -1,11 +1,12 @@
 {
- "from_run": "retrieval-lite-dev-20261129-182747-27600bd202",
- "git_sha": "unknown",
- "golden_version": "golden-6d228e6a96a7",
+ "from_run": "retrieval-lite-dev-20261205-165015-7a2aec1b51",
+ "git_sha": "ef7f3f146454",
+ "golden_version": "golden-8538c6a5ba80",
  "min": {
-  "mrr@10": 0.8013157894736842,
-  "ndcg@10": 0.8097772144454815,
-  "recall@5": 0.8736842105263158
+  "mrr@10": 0.8989737573861661,
+  "ndcg@10": 0.8404472679385102,
+  "recall@5": 0.9379562043795621
  },
- "profile": "lite"
+ "profile": "lite",
+ "retriever": "hybrid-v1"
 }
