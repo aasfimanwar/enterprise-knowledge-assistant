@@ -1,8 +1,8 @@
 # Phase 4 plan: query service, OIDC auth, ACL at query time, Pinecone adapter
 
-Status: design for approval. Decisions are ADR-021 (API shape), ADR-022 (auth), ADR-023 (Pinecone
-adapter and filter schema) and ADR-024 (grounded generation, refusal, conflicts). Nothing below is
-built until those are approved.
+Status: ADR-021 to 024 approved 2026-12-05; steps 4a and 4b done, 4c next. Decisions are ADR-021 (API shape), ADR-022 (auth), ADR-023 (Pinecone
+adapter and filter schema) and ADR-024 (grounded generation, refusal, conflicts). Build order and acceptance tests
+below are the contract for each step.
 
 ## What Phase 4 delivers
 
@@ -14,8 +14,8 @@ same interface the local store already uses.
 
 | Step | Delivers | Done when |
 |------|----------|-----------|
-| 4a | Token verifier and dev issuer (ADR-022) | Hostile-token tests pass (below); `whoami` reflects the token |
-| 4b | API skeleton with `healthz`, `readyz`, `whoami`, and `query` returning retrieval only (ADR-021) | A leak sweep through the API finds no restricted document for any user |
+| 4a | Token verifier and dev issuer (ADR-022) | **Done.** 66 auth tests pass, including every hostile-token case below; `whoami` arrives with 4b |
+| 4b | API skeleton with `healthz`, `readyz`, `whoami`, and `query` returning retrieval only (ADR-021) | **Done.** 52 API and security tests pass, including a leak sweep of every user against the restricted questions through the HTTP endpoint |
 | 4c | Grounded generator, evidence-based refusal, conflict handling, streaming (ADR-024) | Replayed generation run scores refusal and conflict metrics; threshold calibration report recorded |
 | 4d | Pinecone adapter and hydration from SQLite (ADR-023) | Fake-transport tests pass; the manual parity checklist is documented and ready to run |
 | 4e | `api` service in compose (`core` profile), CI smoke, docs | `/healthz` answers, an unauthenticated query is 401, memory under 1 GiB |
@@ -58,3 +58,19 @@ comes from SQLite, never from Pinecone.
   the exact failure ADR-020 found, and the next option is an authority tier at ingestion.
 - Free-tier quotas make a live demo fragile; the service must return a clear 429, not hang.
 - `cryptography` is a native dependency; it is only exercised inside the containers.
+
+## Notes from building 4a and 4b
+
+- A hostile-token test found that an ES256 token presented against an RSA key raised a bare
+  `TypeError`, which the API would have turned into a 500. The verifier now checks that the key type
+  matches the algorithm before any signature code runs.
+- `POST /v1/query` returns JSON only so far. Server-sent events arrive with generation in 4c.
+- The state database is now opened with `check_same_thread=False` because the API serves from worker
+  threads; the API serialises every retrieval with one lock, as ADR-021's single-worker decision
+  assumes.
+- The API container will need the `ml` extra (embedder and local vector store). That is a 4e change
+  to the compose build arguments, not a source change.
+- A request with a body that is not valid JSON is answered 422 before the token is checked. Nothing
+  sensitive is revealed, but it is a known ordering quirk of the framework.
+- Qdrant's local store takes a file lock, so the API and an ingest run cannot use the same data
+  folder at the same time. 4e documents the order: ingest, then start the API.

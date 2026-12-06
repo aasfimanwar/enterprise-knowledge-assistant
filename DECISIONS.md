@@ -505,7 +505,7 @@ set could not run.
 ---
 
 ## ADR-021: Query service shape, limits and failure behaviour
-Status: Proposed (approve at the start of Phase 4). Date: 2026-12-05.
+Status: Accepted (approved at the start of Phase 4, 2026-12-05). Date: 2026-12-05.
 
 **Context.** Phase 4 puts the retrieval and generation pipeline behind an authenticated HTTP API.
 Everything before it ran from the command line as one trusted user.
@@ -543,7 +543,7 @@ without storing what they asked.
 ---
 
 ## ADR-022: Authentication is issuer-agnostic OIDC/JWT with a built-in dev issuer
-Status: Proposed (approve at the start of Phase 4). Date: 2026-12-05.
+Status: Accepted (approved at the start of Phase 4, 2026-12-05). Date: 2026-12-05.
 
 **Context.** The Phase 4 line names OIDC. The decision left open is whether the dev and demo issuer
 is Dex or something built in. Either way the API must not care which issuer minted the token.
@@ -578,7 +578,7 @@ talking to.
 ---
 
 ## ADR-023: Pinecone adapter, ACL filter schema and quota guards
-Status: Proposed (approve at the start of Phase 4). Date: 2026-12-05.
+Status: Accepted (approved at the start of Phase 4, 2026-12-05). Date: 2026-12-05.
 
 **Context.** ADR-001 made Pinecone Starter the store of record for demos and ADR-011 deferred
 filter parity to this phase. Pinecone's docs (checked 2026-12-05) say a metadata field may hold a
@@ -620,7 +620,7 @@ what a caller sees by naming a principal they hold.
 ---
 
 ## ADR-024: Grounded generation, evidence-based refusal and conflict handling
-Status: Proposed (approve at the start of Phase 4). Date: 2026-12-05.
+Status: Accepted (approved at the start of Phase 4, 2026-12-05). Date: 2026-12-05.
 
 **Context.** The baseline generator exists only to drive evaluation (ADR-018). The query service
 needs a real one. Golden v2 showed that the same four conflict cases defeat every retriever: an

@@ -121,7 +121,8 @@ class StateDb:
     def __init__(self, path: Path | None = None) -> None:
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(path) if path else ":memory:")
+        # The API serves from worker threads; every caller serialises access with its own lock.
+        self._conn = sqlite3.connect(str(path) if path else ":memory:", check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(SCHEMA)
         self.keyword_enabled = True

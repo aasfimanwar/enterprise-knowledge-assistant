@@ -41,6 +41,19 @@ class Settings(BaseSettings):
     profiles_dir: Path = PROFILES_DIR
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
+    # Authentication (ADR-022). The API only accepts tokens from this issuer.
+    oidc_issuer: str | None = None
+    oidc_audience: str = "eka-api"
+    oidc_jwks_uri: str | None = None
+    dev_issuer: bool = False
+    dev_issuer_token_ttl_s: int = 900
+    # Query service (ADR-021).
+    data_dir: Path = Path("data")
+    directory_path: Path = Path("corpus/synthetic/principals.json")
+    retriever: str = "hybrid"
+    rate_limit_per_min: int = 20
+    rate_burst: int = 5
+    max_concurrent_queries: int = 2
 
 
 def load_profile(settings: Settings) -> ModelProfile:
