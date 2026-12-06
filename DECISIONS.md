@@ -170,7 +170,7 @@ test), the S3 operations the connector needs (list, get, head, ETag), and mainte
 ---
 
 ## ADR-010: Local embeddings run on ONNX Runtime through fastembed
-Status: Proposed. Date: 2026-11-23.
+Status: Accepted (approved at the Phase 1 gate, 2026-11-29). Date: 2026-11-23.
 
 **Context.** ADR-002 fixes the models (bge-small, bge-base). The runtime is open: an 8 GB Windows
 laptop with no GPU, where a PyTorch install is large and Windows may block native packages.
@@ -196,7 +196,7 @@ fenced off from any reported number.
 ---
 
 ## ADR-011: The local vector adapter is Qdrant's embedded mode
-Status: Proposed. Date: 2026-11-23.
+Status: Accepted (approved at the Phase 1 gate, 2026-11-29). Date: 2026-11-23.
 
 **Context.** ADR-001 left "Qdrant or Chroma" open, to be decided on ACL-list filtering, memory on
 8 GB and filter parity with Pinecone.
@@ -219,7 +219,7 @@ Defend it: pure-Python client, on-disk, real payload filters, and the same API a
 ---
 
 ## ADR-012: Chunking, version handling and duplicate handling
-Status: Proposed. Date: 2026-11-23.
+Status: Accepted (approved at the Phase 1 gate, 2026-11-29). Date: 2026-11-23.
 
 **Decision.**
 - Four strategies (`fixed`, `recursive`, `structure`, `parent_child`), sized in **words**, so every
@@ -247,7 +247,7 @@ Defend it: the unit, the defaults and the dedupe rule are all explicit, tested a
 ---
 
 ## ADR-013: Parsers: standard library, `pypdf` and `defusedxml`
-Status: Proposed. Date: 2026-11-23.
+Status: Accepted (approved at the Phase 1 gate, 2026-11-29). Date: 2026-11-23.
 
 **Decision.** DOCX and PPTX are read from their zip packages with `defusedxml`; PDF with `pypdf`;
 HTML with `html.parser`; Markdown and text by hand. No native XML dependency. Hidden content is not
@@ -269,7 +269,7 @@ Defend it: small, auditable, hostile-input-aware, and tested against real Office
 ---
 
 ## ADR-014: The corpus is generated, committed, and fenced from retrieval logic
-Status: Proposed. Date: 2026-11-23.
+Status: Accepted (approved at the Phase 1 gate, 2026-11-29). Date: 2026-11-23.
 
 **Decision.** A seeded generator writes the synthetic corpus and its ground truth; the output is
 committed and a test fails if they drift. Writers are deterministic (no timestamps, stored zip
@@ -290,7 +290,7 @@ see them.
 ---
 
 ## ADR-015: A CLI container for machines that block native packages
-Status: Proposed. Date: 2026-11-23.
+Status: Accepted (approved at the Phase 1 gate, 2026-11-29). Date: 2026-11-23.
 
 **Context.** Windows Application Control blocked some pre-commit hook environments on the dev
 laptop (WinError 4551). It may also block ML wheels such as `onnxruntime` or `tokenizers`.
@@ -305,7 +305,7 @@ blocks. A `tools` compose profile runs the same CLI in a Linux container
 ---
 
 ## ADR-016: Verification runs in a container when the host blocks native executables
-Status: Proposed. Date: 2026-11-29.
+Status: Accepted (approved at the Phase 1 gate, 2026-11-29). Date: 2026-11-29.
 
 **Context.** Smart App Control on the dev laptop blocks the venv's launchers and, after
 `uv sync --all-extras`, `uv run python` itself (os error 4551), so `pytest`, `ruff` and `mypy` cannot
@@ -368,12 +368,12 @@ Date: 2026-11-29.
 
 **Context.** Generation metrics, a judge and a calibration report need real answers to score, but
 the grounded generator (citations, calibrated refusal threshold, versioned prompts) belongs to
-Phase 3. A judge also cannot be called calibrated from the 30 labelling cases alone: those labels
+Phase 4, the query service (ADR-024). A judge also cannot be called calibrated from the 30 labelling cases alone: those labels
 describe *references*, not the system's *answers*.
 
 **Decision (proposed).**
 1. `generation/baseline.py` is a deliberately plain generator (prompt `baseline-v0`: answer only
-   from numbered passages, cite `[n]`, reply `NOT_ENOUGH_EVIDENCE` when unsupported). Phase 3
+   from numbered passages, cite `[n]`, reply `NOT_ENOUGH_EVIDENCE` when unsupported). Phase 4
    replaces it. Refusal, exact-value match and citation precision are checked in code; the LLM
    judge (`judge-v0`) scores faithfulness, relevance and correctness only for answers actually
    given.
@@ -404,7 +404,7 @@ Defend it: a metric nobody has checked against a person is a guess with a decima
 ---
 
 ## ADR-019: Hybrid retrieval, fusion, duplicate collapse and the reranker
-Status: Proposed (approve at the Phase 3 gate, after the LITE ablation run). Date: 2026-11-30.
+Status: Accepted (approved at the Phase 3 gate, 2026-12-05). Date: 2026-11-30.
 
 **Context.** ADR-003 chose SQLite FTS5 for BM25, but Phase 1 only checked that FTS5 works
 (`eka doctor`); no keyword index was built. ADR-010 left open whether `BAAI/bge-reranker-base`
@@ -466,7 +466,7 @@ and nothing is called better without an interval that excludes zero.
 ---
 
 ## ADR-020: Golden v2, a paraphrase stratum, and failure listing
-Status: Proposed (approve at the Phase 3 gate). Date: 2026-11-30.
+Status: Accepted (approved at the Phase 3 gate, 2026-12-05). Date: 2026-11-30.
 
 **Context.** The ablation could not separate BM25 from hybrid retrieval. The questions in golden v1
 reuse the documents' own wording, which favours keyword matching and says nothing about whether
@@ -504,10 +504,167 @@ set could not run.
 
 ---
 
+## ADR-021: Query service shape, limits and failure behaviour
+Status: Proposed (approve at the start of Phase 4). Date: 2026-12-05.
+
+**Context.** Phase 4 puts the retrieval and generation pipeline behind an authenticated HTTP API.
+Everything before it ran from the command line as one trusted user.
+
+**Decision.**
+- **Endpoints.** `GET /healthz` (process is up), `GET /readyz` (index present, embedder matches the
+  index), `GET /v1/whoami` (the principals derived from the caller's token), and `POST /v1/query`.
+  Query returns server-sent events when the client sends `Accept: text/event-stream` and one JSON
+  object otherwise. There is no anonymous access: a missing or invalid token is a 401.
+- **Request.** `{question, top_k}` with the question at most 1,000 characters and `top_k` 1 to 10
+  (default 5). Superseded documents are not reachable through the API; that switch stays CLI-only.
+- **Response.** `answer`, `refused` and `refusal_reason`, `citations` (number, document id, uri,
+  title, locator, version, whether current), `retrieval` (retriever name, chunks, duplicates collapsed),
+  `usage`, `request_id`, and `versions` (index, prompt, generator model). Stream events are `meta`,
+  `token`, then `done` carrying the full object, or `error`.
+- **Limits.** A per-user token bucket held in memory (20 a minute, burst 5; Redis-backed in Phase 5),
+  two concurrent generations, a 30 second request timeout, an 8 KB body.
+- **Fail closed.** Auth failure is 401; the store or index being unavailable is 503; an exhausted
+  model quota is 429 with `Retry-After`. The service never retries without the access filter, never
+  falls back to another store, and never answers without evidence.
+- **Audit.** One structured event per request on the `eka.audit` logger: request id, subject,
+  SHA-256 of the question (not its text), retriever, chunk ids retrieved and shown, outcome, latency.
+  `Authorization` headers are redacted everywhere. Export to a backend is Phase 7.
+- **Process.** One uvicorn worker, so the embedder loads once (memory budget); CORS off unless an
+  allowlist is configured; TLS is the host's job (Phase 9).
+
+**Rejected.** Anonymous demo access; a `include_superseded` flag for callers (a privilege that
+needs its own authorisation model); multiple workers (each loads the model, multiplying memory).
+
+**Consequences.** One worker caps throughput; fine for a portfolio service, measured in Phase 7.
+
+Defend it: the API exposes the minimum, fails closed on every dependency, and logs who saw what
+without storing what they asked.
+
+---
+
+## ADR-022: Authentication is issuer-agnostic OIDC/JWT with a built-in dev issuer
+Status: Proposed (approve at the start of Phase 4). Date: 2026-12-05.
+
+**Context.** The Phase 4 line names OIDC. The decision left open is whether the dev and demo issuer
+is Dex or something built in. Either way the API must not care which issuer minted the token.
+
+**Decision.**
+- **Verifier.** The API validates standard OIDC access tokens with PyJWT: signature against the
+  issuer's JWKS, `iss`, `aud`, `exp`, `nbf`, with 30 seconds of leeway. Only `RS256` and `ES256` are
+  accepted, so `none` and HMAC-key-confusion tokens are rejected. Keys come from the issuer's
+  discovery document, are cached for 10 minutes, and are re-fetched at most once a minute when an
+  unknown `kid` appears. `jku`, `x5u` and embedded keys in a token header are never followed. Tokens
+  over 8 KB or with more than 200 groups are rejected.
+- **Principals.** `sub` becomes `user:<sub>`, each `groups` entry becomes `group:<name>`, and `*`
+  (public) is always added. A token without `groups` gets only its user and public access. The
+  directory file is used by the dev issuer to mint tokens and by tests; the API reads the token.
+- **Dev issuer.** `eka.auth.dev_issuer` serves discovery, JWKS and a `/token` endpoint that issues
+  15 minute tokens for the directory users with a key generated at start. It is off unless
+  `EKA_DEV_ISSUER=1` and says so on every response. It has no passwords: it exists for tests, local
+  runs and a clearly labelled demo, not for protecting anything real.
+- **Dex.** Documented as a swap-in with the same verifier settings, tried by hand, not run in CI.
+
+**Rejected.** Dex as the only issuer now (an extra container that cannot run offline in CI, and one
+more image on an 8 GB machine); a shared HS256 secret (no rotation, and the verifier could not stay
+issuer-agnostic); cookie sessions (the client is a service or an SSE consumer).
+
+**Consequences.** A revoked group membership lasts until the token expires (15 minutes in dev);
+real deployments shorten it or add token introspection. `cryptography` is a native wheel, so it runs
+in the containers on the Smart App Control laptop, like `onnxruntime`.
+
+Defend it: the verifier is tested against hostile tokens, and nothing in it knows which issuer it is
+talking to.
+
+---
+
+## ADR-023: Pinecone adapter, ACL filter schema and quota guards
+Status: Proposed (approve at the start of Phase 4). Date: 2026-12-05.
+
+**Context.** ADR-001 made Pinecone Starter the store of record for demos and ADR-011 deferred
+filter parity to this phase. Pinecone's docs (checked 2026-12-05) say a metadata field may hold a
+list of strings, that a filter on a list field matches when any element satisfies it, that `$in`
+takes up to 10,000 values, that a record holds up to 40 KB of metadata, and that `$ne` and `$nin`
+exclude a record when any of its values matches.
+
+**Decision.**
+- **Adapter.** `PineconeStore` over the REST data plane with an injectable transport, as the LLM
+  clients do (no SDK), the API version pinned in config and confirmed against the live docs when
+  it is built. One serverless index per profile dimension; the namespace is the environment
+  (`demo`, `manual`). CI never uses Pinecone.
+- **Metadata is for filtering only.** Each record carries `acl_principals` (list of strings),
+  `is_current` (boolean), `department` and `doc_id`. Text, title, uri and locator are *not* stored
+  there: the retriever fetches them from the SQLite `chunk_payloads` table by chunk id, so everything a
+  user sees comes from our own store, and the 40 KB limit never matters. Qdrant keeps its full
+  payload; the retriever hydrates only when a hit lacks text.
+- **Filter.** `{"$and": [{"acl_principals": {"$in": [principals]}}, {"is_current": {"$eq": true}}]}`
+  plus an optional `department` `$in`. Access filters use `$in` only, never `$ne` or `$nin`, and a
+  test asserts the request body contains no negative operator.
+- **Parity.** A manual run replays the access-leak sweep (every user against every restricted
+  question) on Pinecone and compares the returned ids with the local adapter on the same vectors,
+  waiting for visibility first because upserts are eventually consistent (ADR-006: parity stays
+  manual).
+- **Quota guards.** A local usage counter with limits from config; a 429 is retried a bounded number
+  of times and then surfaces as 503. Any Pinecone error fails closed.
+- **Updates.** `set_current` updates metadata per chunk id (the ids are in the state database).
+
+**Rejected.** The official SDK (extra dependencies for four endpoints, and harder to test
+offline); copying text into metadata (size, duplication, and a second place to enforce access);
+filtering with an allow-list of exclusions.
+
+**Consequences.** The dense retriever gains a hydration step, covered by tests on both adapters. Free
+tier limits are re-checked at signup, as ADR-001 says.
+
+Defend it: the vector store only ever sees access lists and ids, and the filter can only widen
+what a caller sees by naming a principal they hold.
+
+---
+
+## ADR-024: Grounded generation, evidence-based refusal and conflict handling
+Status: Proposed (approve at the start of Phase 4). Date: 2026-12-05.
+
+**Context.** The baseline generator exists only to drive evaluation (ADR-018). The query service
+needs a real one. Golden v2 showed that the same four conflict cases defeat every retriever: an
+informal guide that is not superseded sits beside the policy and sometimes ranks first.
+
+**Decision.**
+- **Prompt.** `grounded-v1` lives in `prompts/grounded-v1.md`; its hash is returned in
+  `versions.prompt` with every answer. Passages are delimited, labelled as data, and carry title, uri,
+  version and a superseded flag. At most five passages and about 1,500 words go in.
+- **Refusal, two layers.** (1) Before any model call, abstain when the *evidence score*, the best
+  dense cosine similarity among the retrieved chunks, is below a threshold. Cosine is comparable
+  across queries; fused rank scores are not. The threshold is the largest value that keeps
+  over-refusal on answerable dev cases at or below 5%, reported with intervals alongside the
+  correct-refusal rate, and it is stored with the embedder and golden-set hash it was calibrated
+  on (the CI gate fails if either changes). (2) The generator's `NOT_ENOUGH_EVIDENCE` sentinel.
+- **Conflicts.** When passages disagree the answer states each value with its citation and says which
+  source looks official from its title and path (policy, handbook or FAQ over guide, update or
+  email). It does not silently choose. No authority tier is added to retrieval in this phase. A new
+  metric on the conflict and version-conflict strata scores whether the answer cites the
+  authoritative document and either flags the conflict or gives the correct value.
+- **Streaming.** Providers gain `stream()` (Gemini `streamGenerateContent` with SSE, Groq's
+  OpenAI-style stream). The cassette stores the full text and replay re-emits it split by words.
+  Time to first token is measured live only and recorded in `RESULTS.md`, never from replay.
+- **Basic injection handling.** Passages are data; the system rules say so; links in an answer that
+  are not among the sources are removed. The full injection suite is Phase 8.
+- **Quota.** The model is called only when retrieval did not abstain, `max_tokens` is 400, and live
+  calls share the daily budget with evaluation.
+
+**Rejected.** Calibrating the threshold on fused scores (not comparable across queries); letting the
+model alone decide to refuse (it costs a call and an injected passage can talk it out of refusing); an
+authority tier in retrieval now (it would be tuned on four cases and tested on the same four).
+
+**Consequences.** The retriever must expose the dense top score; the calibration needs the dev
+split's cosine scores per case, which the eval runner already records. Live demos depend on free
+quotas, so a 429 becomes a clear message, not an error page.
+
+Defend it: the system refuses before it spends a model call, discloses conflicts instead of hiding
+them, and every answer says which prompt produced it.
+
+---
+
 ## Planned ADRs
 
-Phase 3: reranker model ids and top-k, chunk-level collapse of duplicates, RRF constant.
-Phase 4: auth issuer (Dex or built-in), Pinecone ACL filter schema.
+Phase 4: ADR-021 to ADR-024 (proposed).
 Phase 5: semantic-cache threshold and invalidation design.
 Phase 6: S3-compatible store replacing MinIO, SMB and SFTP images, Graph contract-test schemas.
 Phase 9: free demo host.

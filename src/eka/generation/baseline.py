@@ -1,6 +1,6 @@
 """A deliberately plain grounded generator: the baseline the evaluation harness measures first.
 
-Phase 3 replaces it with the real grounded-generation component (calibrated refusal threshold,
+Phase 4 replaces it with the real grounded-generation component (calibrated refusal threshold,
 versioned prompts, streaming). It exists now only so generation metrics, the judge and the
 record/replay machinery have something real to run against.
 """
