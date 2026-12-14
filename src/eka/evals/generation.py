@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import time
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -19,6 +20,7 @@ from eka.evals.metrics import AccessOracle
 from eka.evals.runner import Retriever, TimedEmbedder, config_hash, git_sha
 from eka.evals.stats import bootstrap_ci
 from eka.generation.baseline import PROMPT_VERSION, format_context, generate_answer
+from eka.generation.grounded import GroundedAnswerer
 from eka.llm.base import LLMClient
 from eka.llm.config import LLMConfig
 from eka.principals import Directory, principals_for
@@ -55,6 +57,15 @@ def _score(
         if case.relevant_uris and cited_uris:
             good = len(set(cited_uris) & set(case.relevant_uris))
             m["citation_precision"] = good / len(cited_uris)
+    if case.distractor_uris and not refused:
+        authoritative = bool(set(cited_uris) & set(case.relevant_uris))
+        wrong = bool(set(cited_uris) & set(case.distractor_uris))
+        m["authoritative_cited"] = 1.0 if authoritative else 0.0
+        m["distractor_cited"] = 1.0 if wrong else 0.0
+        has_value = case.value is not None and value_matches(answer, case.value)
+        m["conflict_correct"] = 1.0 if (authoritative and has_value) else 0.0
+    elif case.distractor_uris and refused:
+        m["conflict_correct"] = 0.0
     if verdict is not None:
         m["faithful"] = 1.0 if verdict.faithful else 0.0
         m["relevant"] = 1.0 if verdict.relevant else 0.0
@@ -63,6 +74,22 @@ def _score(
     elif verdict is not None:
         m["answer_correct"] = 1.0 if verdict.correct else 0.0
     return m
+
+
+@dataclass
+class _Answered:
+    """What either answerer produced, in one shape for scoring and recording."""
+
+    text: str
+    refused: bool
+    reason: str | None
+    cited_uris: list[str]
+    invalid: list[int]
+    request_key: str | None
+    context_uris: list[str]
+    passages: list[Any]
+    tokens: tuple[int, int]
+    links_removed: int
 
 
 def run_generation_eval(
@@ -80,6 +107,7 @@ def run_generation_eval(
     golden_version: str,
     mode: str,
     index_counts: dict[str, int],
+    answerer: GroundedAnswerer | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     started = time.perf_counter()
@@ -90,9 +118,38 @@ def run_generation_eval(
         principals = principals_for(directory.get(case.ask_as))
         result = retriever.retrieve(case.question, principals, TOP_K)
         chunks = result.chunks
-        answer = generate_answer(generator, llm.generator, case.question, chunks)
-        tokens_in += answer.response.input_tokens or 0
-        tokens_out += answer.response.output_tokens or 0
+        if answerer is not None:
+            grounded = answerer.answer(case.question, chunks, result.evidence_score)
+            answer = _Answered(
+                text=grounded.text,
+                refused=grounded.refused,
+                reason=grounded.refusal_reason,
+                cited_uris=grounded.cited_uris,
+                invalid=grounded.invalid_citations,
+                request_key=grounded.request_key,
+                context_uris=grounded.context_uris,
+                passages=grounded.passages,
+                tokens=(grounded.response.input_tokens or 0, grounded.response.output_tokens or 0)
+                if grounded.response
+                else (0, 0),
+                links_removed=grounded.links_removed,
+            )
+        else:
+            plain = generate_answer(generator, llm.generator, case.question, chunks)
+            answer = _Answered(
+                text=plain.text,
+                refused=plain.refused,
+                reason="model_declined" if plain.refused else None,
+                cited_uris=plain.cited_uris,
+                invalid=plain.invalid_citations,
+                request_key=plain.request_key,
+                context_uris=plain.context_uris,
+                passages=list(chunks),
+                tokens=(plain.response.input_tokens or 0, plain.response.output_tokens or 0),
+                links_removed=0,
+            )
+        tokens_in += answer.tokens[0]
+        tokens_out += answer.tokens[1]
         verdict: JudgeVerdict | None = None
         judge_error: str | None = None
         if not answer.refused:
@@ -102,7 +159,7 @@ def run_generation_eval(
                     llm.judge,
                     case.question,
                     case.expected_answer,
-                    format_context(chunks),
+                    format_context(answer.passages),
                     answer.text,
                 )
             except JudgeParseError as exc:
@@ -116,7 +173,9 @@ def run_generation_eval(
                 "answer": answer.text,
                 "refused": answer.refused,
                 "cited_uris": answer.cited_uris,
-                "invalid_citations": answer.invalid_citations,
+                "invalid_citations": answer.invalid,
+                "refusal_reason": answer.reason,
+                "links_removed": answer.links_removed,
                 "context_uris": answer.context_uris,
                 "generator_request_key": answer.request_key,
                 "judge": None
@@ -153,7 +212,10 @@ def run_generation_eval(
     system = {
         "generator": llm.generator.model_dump(),
         "judge": llm.judge.model_dump(),
-        "generation_prompt": PROMPT_VERSION,
+        "answerer": "grounded" if answerer else "baseline",
+        "generation_prompt": answerer.prompt.name if answerer else PROMPT_VERSION,
+        "generation_prompt_sha": answerer.prompt.sha if answerer else None,
+        "refusal_threshold": answerer.threshold if answerer else None,
         "judge_prompt": JUDGE_PROMPT_VERSION,
         "embedder": timer.model_name,
         "embedder_runtime": timer.runtime,
@@ -177,6 +239,10 @@ def run_generation_eval(
         "judge_errors": judge_errors,
         "judge_calibrated": False,
         "tokens": {"input": tokens_in, "output": tokens_out},
+        "generator_calls": sum(1 for r in records if r["generator_request_key"]),
+        "refused_before_model": sum(
+            1 for r in records if r["refusal_reason"] in {"no_evidence", "insufficient_evidence"}
+        ),
         "metrics": {n: bootstrap_ci(v).as_dict() for n, v in sorted(values.items())},
         "by_stratum": by_stratum,
         "leaks": {"cases_with_leak": sum(1 for r in records if r["leaked_uris"])},

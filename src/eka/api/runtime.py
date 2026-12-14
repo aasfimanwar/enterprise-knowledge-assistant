@@ -19,6 +19,11 @@ from eka.auth.jwks import AuthUnavailableError
 from eka.auth.setup import AuthConfigError, build_auth
 from eka.auth.verifier import TokenVerifier
 from eka.config import ModelProfile, Settings, load_profile
+from eka.generation.grounded import GroundedAnswerer
+from eka.generation.threshold import ThresholdError, load_threshold
+from eka.llm.budget import RequestBudget
+from eka.llm.config import LLM_CONFIG, load_llm_config
+from eka.llm.factory import MissingKeyError, build_client
 from eka.principals import Directory, load_directory
 
 log = logging.getLogger(__name__)
@@ -33,6 +38,9 @@ class Runtime:
     retriever_name: str
     limiter: RateLimiter
     max_concurrent: int
+    answerer: GroundedAnswerer | None = None
+    generation_mode: str = "off"
+    embedder_model: str = ""
     problems: list[str] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
     slots: threading.BoundedSemaphore = field(init=False)
@@ -43,7 +51,13 @@ class Runtime:
 
     @property
     def ready(self) -> bool:
-        return not self.problems and self.verifier is not None and self.retriever is not None
+        generation_ok = self.generation_mode == "off" or self.answerer is not None
+        return (
+            not self.problems
+            and self.verifier is not None
+            and self.retriever is not None
+            and generation_ok
+        )
 
     def close(self) -> None:
         for closer in self.closers:
@@ -73,11 +87,16 @@ def build_runtime(settings: Settings) -> Runtime:
         problems.append(f"authentication: {exc}")
 
     retriever: Any | None = None
+    embedder: Any | None = None
     try:
-        retriever = _build_retriever(settings, closers, problems)
+        retriever, embedder = _build_retriever(settings, closers, problems)
     except Exception:  # the store, model or index could be missing or mismatched
         log.exception("could not build the retriever")
         problems.append("index: could not open the index (see the service log)")
+
+    answerer: GroundedAnswerer | None = None
+    if settings.generation_mode != "off":
+        answerer = _build_answerer(settings, embedder, problems)
 
     for problem in problems:
         log.error("not ready: %s", problem)
@@ -89,6 +108,9 @@ def build_runtime(settings: Settings) -> Runtime:
         retriever_name=settings.retriever,
         limiter=RateLimiter(settings.rate_limit_per_min, settings.rate_burst),
         max_concurrent=settings.max_concurrent_queries,
+        answerer=answerer,
+        generation_mode=settings.generation_mode,
+        embedder_model=embedder.model_name if embedder is not None else "",
         problems=problems,
         closers=closers,
     )
@@ -96,7 +118,7 @@ def build_runtime(settings: Settings) -> Runtime:
 
 def _build_retriever(
     settings: Settings, closers: list[Callable[[], None]], problems: list[str]
-) -> Any | None:
+) -> tuple[Any | None, Any | None]:
     from eka.cli import index_paths, make_embedder
     from eka.ingestion.state import StateDb
     from eka.retrieval.factory import build_retriever
@@ -106,13 +128,13 @@ def _build_retriever(
     index_dir, state_path = index_paths(settings.data_dir, settings.profile)
     if not state_path.exists():
         problems.append(f"index: none for profile {settings.profile!r}; run `eka ingest` first")
-        return None
+        return None, None
     embedder = make_embedder(settings.profile, settings.data_dir)
     store = QdrantLocalStore(index_dir)
     state = StateDb(state_path)
     closers.extend([store.close, state.close])
     store.ensure_index(IndexSpec(embedder.model_name, embedder.runtime, embedder.dim))
-    return build_retriever(
+    retriever = build_retriever(
         settings.retriever,
         embedder=embedder,
         store=store,
@@ -120,3 +142,30 @@ def _build_retriever(
         profile=settings.profile,
         data_dir=settings.data_dir,
     )
+    return retriever, embedder
+
+
+def _build_answerer(
+    settings: Settings, embedder: Any | None, problems: list[str]
+) -> GroundedAnswerer | None:
+    """Generation needs the index, a threshold calibrated for this embedder and a model client.
+    Anything missing is a readiness problem: the service does not answer without all three."""
+    mode = settings.generation_mode
+    if mode == "off":
+        return None
+    if embedder is None:
+        problems.append("generation: needs a working index first")
+        return None
+    try:
+        threshold = load_threshold(
+            settings.refusal_threshold_path,
+            embedder_model=embedder.model_name,
+            embedding_dim=embedder.dim,
+        )
+        llm = load_llm_config(settings.llm_config_path or LLM_CONFIG)
+        budget = RequestBudget(settings.data_dir / "llm_budget.json", llm.requests_per_day)
+        client = build_client(llm.generator, settings, mode, settings.cassette_path, budget)
+    except (ThresholdError, MissingKeyError, ValueError, OSError) as exc:
+        problems.append(f"generation: {exc}")
+        return None
+    return GroundedAnswerer(client, llm.generator, threshold=threshold.threshold)

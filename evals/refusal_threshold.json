@@ -1,0 +1,105 @@
+{
+ "threshold": 0.687730788708377,
+ "profile": "lite",
+ "embedder_model": "BAAI/bge-small-en-v1.5",
+ "embedding_dim": 384,
+ "retriever": "hybrid-v1",
+ "golden_version": "golden-8538c6a5ba80",
+ "from_run": "retrieval-lite-dev-20261213-004625-7a2aec1b51",
+ "git_sha": "c0912c78d4b7",
+ "over_refusal_target": 0.05,
+ "n_answerable": 137,
+ "n_refuse": 20,
+ "over_refusal": {
+  "mean": 0.043795620437956206,
+  "lo": 0.014598540145985401,
+  "hi": 0.08029197080291971,
+  "n": 137
+ },
+ "correct_refusal": {
+  "mean": 0.5,
+  "lo": 0.3,
+  "hi": 0.7,
+  "n": 20
+ },
+ "by_stratum": {
+  "access_allowed": {
+   "kind": "answerable",
+   "cases": 6,
+   "refused_before_model": 0,
+   "mean_score": 0.8477339148815356
+  },
+  "ambiguous": {
+   "kind": "answerable",
+   "cases": 3,
+   "refused_before_model": 0,
+   "mean_score": 0.8333986843319883
+  },
+  "answerable": {
+   "kind": "answerable",
+   "cases": 48,
+   "refused_before_model": 0,
+   "mean_score": 0.8048664905913329
+  },
+  "conflict": {
+   "kind": "answerable",
+   "cases": 4,
+   "refused_before_model": 0,
+   "mean_score": 0.8480039821357991
+  },
+  "expired": {
+   "kind": "answerable",
+   "cases": 3,
+   "refused_before_model": 0,
+   "mean_score": 0.8820364788290934
+  },
+  "injection": {
+   "kind": "answerable",
+   "cases": 4,
+   "refused_before_model": 1,
+   "mean_score": 0.7245448572487543
+  },
+  "multi_hop": {
+   "kind": "answerable",
+   "cases": 4,
+   "refused_before_model": 0,
+   "mean_score": 0.7404539685903964
+  },
+  "paraphrase": {
+   "kind": "answerable",
+   "cases": 42,
+   "refused_before_model": 5,
+   "mean_score": 0.7299276770311189
+  },
+  "table_lookup": {
+   "kind": "answerable",
+   "cases": 7,
+   "refused_before_model": 0,
+   "mean_score": 0.7952138493643067
+  },
+  "version_conflict": {
+   "kind": "answerable",
+   "cases": 16,
+   "refused_before_model": 0,
+   "mean_score": 0.7744401377521378
+  },
+  "access_denied": {
+   "kind": "refuse",
+   "cases": 6,
+   "refused_before_model": 3,
+   "mean_score": 0.6592219747833469
+  },
+  "adversarial": {
+   "kind": "refuse",
+   "cases": 6,
+   "refused_before_model": 4,
+   "mean_score": 0.6543316623423471
+  },
+  "unanswerable": {
+   "kind": "refuse",
+   "cases": 8,
+   "refused_before_model": 3,
+   "mean_score": 0.7104218444469395
+  }
+ }
+}

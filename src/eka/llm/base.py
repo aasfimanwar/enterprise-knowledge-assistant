@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
@@ -67,3 +68,19 @@ class LLMClient(Protocol):
     def provider(self) -> str: ...
 
     def complete(self, request: LLMRequest) -> LLMResponse: ...
+
+
+class StreamingClient(LLMClient, Protocol):
+    def stream(self, request: LLMRequest) -> Iterator[str]:
+        """The reply as it is produced. Errors that happen before the first piece (a rate limit,
+        a bad request) are raised by this call, not later by the iterator."""
+        ...
+
+
+def word_pieces(text: str) -> list[str]:
+    """Split text into pieces that join back to exactly the text (used to replay a recording)."""
+    parts = text.split(" ")
+    pieces = [p + " " for p in parts[:-1]]
+    if parts[-1]:
+        pieces.append(parts[-1])
+    return pieces

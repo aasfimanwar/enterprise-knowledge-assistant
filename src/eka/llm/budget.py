@@ -5,11 +5,11 @@ provider's real one to leave room for the reset-time difference."""
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from eka.llm.base import BudgetExceededError, LLMClient, LLMRequest, LLMResponse
+from eka.llm.base import BudgetExceededError, LLMClient, LLMError, LLMRequest, LLMResponse
 
 
 def _today() -> date:
@@ -69,3 +69,11 @@ class BudgetedClient:
     def complete(self, request: LLMRequest) -> LLMResponse:
         self._budget.reserve(self._inner.provider)
         return self._inner.complete(request)
+
+    def stream(self, request: LLMRequest) -> Iterator[str]:
+        stream = getattr(self._inner, "stream", None)
+        if stream is None:
+            raise LLMError(f"{self._inner.provider} cannot stream")
+        self._budget.reserve(self._inner.provider)
+        pieces: Iterator[str] = stream(request)
+        return pieces

@@ -427,3 +427,347 @@ def test_start_up_in_dev_issuer_mode_mounts_the_issuer_and_flags_only_the_missin
         token = client.post("/dev-issuer/token", json={"user": "bob"}).json()["access_token"]
         whoami = client.get("/v1/whoami", headers={"Authorization": f"Bearer {token}"})
         assert whoami.status_code == 200 and whoami.json()["subject"] == "bob"
+
+
+# ---- generation (step 4c) ---------------------------------------------------------------------
+
+from eka.generation.grounded import GroundedAnswerer, load_prompt  # noqa: E402
+from eka.llm.base import BudgetExceededError, LLMError, RateLimitedError, ReplayMissError  # noqa: E402
+from eka.llm.config import ModelRole  # noqa: E402
+from eka.llm.providers import FakeClient  # noqa: E402
+
+ROLE = ModelRole(provider="fake", family="google", model="gen-1")
+
+
+def with_generation(
+    stack: Stack,
+    directory: Any,
+    handler: Any = None,
+    threshold: float | None = None,
+    **kwargs: Any,
+) -> tuple[Runtime, FakeClient]:
+    client = FakeClient(handler or (lambda r: "UK employees get 29 days of annual leave [1]."))
+    answerer = GroundedAnswerer(client, ROLE, threshold=threshold)
+    runtime = make_runtime(
+        stack,
+        directory,
+        answerer=answerer,
+        generation_mode="replay",
+        embedder_model="hashing",
+        **kwargs,
+    )
+    return runtime, client
+
+
+def test_an_answer_comes_back_with_citations_usage_and_versions(
+    stack: Stack, directory: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    runtime, client = with_generation(stack, directory)
+    caplog.set_level(logging.INFO, logger="eka.audit")
+    response = ask(client_for(runtime), bearer(runtime, "bob"))
+    body = response.json()
+    assert response.status_code == 200 and client.calls == 1
+    assert body["answer"].startswith("UK employees get 29 days") and body["refused"] is False
+    assert body["refusal_reason"] is None
+    (citation,) = body["citations"]
+    assert citation["n"] == 1 and citation["uri"] == body["retrieval"]["chunks"][0]["uri"]
+    assert {"doc_id", "title", "locator", "version", "is_current"} <= set(citation)
+    assert body["versions"]["prompt"] == "grounded-v1"
+    assert body["versions"]["prompt_sha"] == load_prompt().sha
+    assert body["versions"]["model"] == "gen-1"
+    assert body["usage"] == {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "time_to_first_token_ms": None,  # only streamed answers have one
+    }
+    event = [json.loads(r.message) for r in caplog.records if r.name == "eka.audit"][-1]
+    assert event["generator_called"] is True and event["refused"] is False
+    assert event["prompt_sha"] == load_prompt().sha and event["cited_chunk_ids"]
+
+
+def test_weak_evidence_is_refused_before_the_model_is_called(
+    stack: Stack, directory: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    runtime, client = with_generation(stack, directory, threshold=2.0)
+    caplog.set_level(logging.INFO, logger="eka.audit")
+    body = ask(client_for(runtime), bearer(runtime, "bob")).json()
+    assert body["refused"] is True and body["refusal_reason"] == "insufficient_evidence"
+    assert body["answer"] == "" and body["citations"] == [] and client.calls == 0
+    event = [json.loads(r.message) for r in caplog.records if r.name == "eka.audit"][-1]
+    assert (
+        event["outcome"] == "refused:insufficient_evidence" and event["generator_called"] is False
+    )
+
+
+def test_the_model_declining_is_reported_as_a_refusal(stack: Stack, directory: Any) -> None:
+    runtime, _ = with_generation(stack, directory, handler=lambda r: "NOT_ENOUGH_EVIDENCE")
+    body = ask(client_for(runtime), bearer(runtime, "bob")).json()
+    assert body["refused"] is True and body["refusal_reason"] == "model_declined"
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code", "retry"),
+    [
+        (RateLimitedError("slow down", retry_after=7), 429, "generation_rate_limited", "7"),
+        (BudgetExceededError("daily budget used"), 429, "generation_rate_limited", "60"),
+        (ReplayMissError("re-record required: SECRET-DETAIL"), 503, "generation_unavailable", None),
+        (LLMError("HTTP 500: SECRET-DETAIL"), 503, "generation_unavailable", None),
+        (RuntimeError("boom SECRET-DETAIL"), 503, "generation_unavailable", None),
+    ],
+)
+def test_model_failures_become_clear_errors_and_never_a_made_up_answer(
+    stack: Stack, directory: Any, error: Exception, status: int, code: str, retry: str | None
+) -> None:
+    def fail(request: Any) -> str:
+        raise error
+
+    runtime, _ = with_generation(stack, directory, handler=fail)
+    response = ask(client_for(runtime), bearer(runtime, "bob"))
+    assert response.status_code == status and response.json()["error"] == code
+    assert "answer" not in response.json() and "SECRET-DETAIL" not in response.text
+    assert response.headers.get("Retry-After") == retry
+    assert runtime.slots.acquire(blocking=False) and runtime.slots.acquire(blocking=False)
+    runtime.slots.release()
+    runtime.slots.release()  # the concurrency slot was given back after the failure
+
+
+def test_when_generation_is_switched_on_but_unavailable_the_service_is_not_ready(
+    stack: Stack, directory: Any
+) -> None:
+    runtime = make_runtime(
+        stack,
+        directory,
+        answerer=None,
+        generation_mode="replay",
+        problems=["generation: no threshold"],
+    )
+    client = client_for(runtime)
+    assert client.get("/readyz").status_code == 503
+    assert ask(client, bearer(runtime, "bob")).json()["error"] == "not_ready"
+    even_without_listed_problems = make_runtime(
+        stack, directory, answerer=None, generation_mode="live"
+    )
+    assert not even_without_listed_problems.ready
+
+
+def test_a_model_that_repeats_everything_it_was_given_still_cannot_leak_restricted_values(
+    stack: Stack, directory: Any
+) -> None:
+    """The worst case for an answer: echo every passage. Nothing restricted may be in it."""
+    import re
+
+    def echo(request: Any) -> str:
+        user = request.messages[-1].content
+        return (
+            " ".join(re.findall(r"<passage[^>]*>\n(.*?)\n</passage>", user, flags=re.DOTALL))
+            + " [1]"
+        )
+
+    runtime, _ = with_generation(stack, directory, handler=echo)
+    client = client_for(runtime)
+    facts = [
+        json.loads(line)
+        for line in (TRUTH / "planted_facts.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    # The planted answer text is the needle; very short ones ("14", "3.5%") occur everywhere.
+    restricted = [
+        {**f, "needle": f["answer"].rstrip(".")}
+        for f in facts
+        if f["kind"] == "restricted" and len(f["answer"].rstrip(".")) >= 7
+    ]
+    assert len(restricted) >= 5
+    oracle = AccessOracle(CORPUS / "manifest.jsonl", directory)
+    checked = 0
+    for fact in restricted:
+        for user in fact["denied_users"]:
+            body = ask(client, bearer(runtime, user), fact["question"], top_k=10).json()
+            chunks = body["retrieval"]["chunks"]
+            # A value can sit in two documents with different access lists (a phone number in the
+            # HR contact sheet and in the operations emergency list). So the rule is: wherever the
+            # value appears in what came back, it must be in a chunk from a document this user may
+            # read, and it must not appear in the answer unless it was in such a chunk.
+            holders = [c for c in chunks if fact["needle"] in c["text"]]
+            assert all(oracle.allowed(c["uri"], user) for c in holders), (user, fact["id"])
+            if not holders:
+                assert fact["needle"] not in body["answer"], (user, fact["id"])
+            checked += 1
+        allowed = ask(client, bearer(runtime, fact["ask_as"]), fact["question"], top_k=10).json()
+        assert allowed["refused"] is False
+    assert checked >= 25
+
+
+# ---- streaming (step 4c, part 2) --------------------------------------------------------------
+
+SSE = {"Accept": "text/event-stream"}
+REPLY = "UK employees get 29 days of annual leave [1]."
+
+
+def parse_sse(text: str) -> list[tuple[str, dict[str, Any]]]:
+    events = []
+    for block in text.split("\n\n"):
+        if block.strip():
+            head, data = block.split("\n", 1)
+            events.append((head.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
+    return events
+
+
+def stream_query(client: TestClient, headers: dict[str, str], question: str = LEAVE) -> Any:
+    return client.post("/v1/query", json={"question": question}, headers={**headers, **SSE})
+
+
+def test_a_streamed_answer_arrives_as_meta_tokens_and_a_final_done(
+    stack: Stack, directory: Any
+) -> None:
+    runtime, client = with_generation(stack, directory)
+    http = client_for(runtime)
+    headers = bearer(runtime, "bob")
+    response = stream_query(http, headers)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-store"
+    events = parse_sse(response.text)
+    names = [n for n, _ in events]
+    assert names[0] == "meta" and names[-1] == "done" and names.count("done") == 1
+    tokens = [d["text"] for n, d in events if n == "token"]
+    assert len(tokens) > 3 and "".join(tokens) == REPLY
+    meta = events[0][1]
+    assert meta["request_id"] == response.headers["x-request-id"]
+    assert meta["retrieval"]["chunks"] and meta["retrieval"]["retriever"] == "hybrid"
+    done = events[-1][1]
+    assert done["answer"] == REPLY and done["refused"] is False
+    assert done["citations"][0]["n"] == 1 and done["versions"]["prompt"] == "grounded-v1"
+    assert done["usage"]["time_to_first_token_ms"] is not None
+    assert client.streams == 1 and client.calls == 0
+
+
+def test_the_final_event_equals_the_non_streamed_answer(stack: Stack, directory: Any) -> None:
+    runtime, _ = with_generation(stack, directory)
+    http = client_for(runtime)
+    headers = bearer(runtime, "bob")
+    plain = ask(http, headers).json()
+    done = parse_sse(stream_query(http, headers).text)[-1][1]
+    for key in ("answer", "refused", "refusal_reason", "citations", "versions", "retrieval"):
+        assert done[key] == plain[key], key
+
+
+def test_weak_evidence_over_a_stream_is_just_meta_and_done(stack: Stack, directory: Any) -> None:
+    runtime, client = with_generation(stack, directory, threshold=2.0)
+    events = parse_sse(stream_query(client_for(runtime), bearer(runtime, "bob")).text)
+    assert [n for n, _ in events] == ["meta", "done"]
+    assert events[-1][1]["refusal_reason"] == "insufficient_evidence" and client.streams == 0
+
+
+def test_a_model_refusal_over_a_stream_shows_no_refusal_text(stack: Stack, directory: Any) -> None:
+    runtime, _ = with_generation(stack, directory, handler=lambda r: "NOT_ENOUGH_EVIDENCE")
+    events = parse_sse(stream_query(client_for(runtime), bearer(runtime, "bob")).text)
+    assert [n for n, _ in events] == ["meta", "done"]
+    assert events[-1][1]["refused"] is True and events[-1][1]["refusal_reason"] == "model_declined"
+
+
+def test_streams_need_the_same_credentials_and_obey_the_same_limits(
+    stack: Stack, directory: Any
+) -> None:
+    runtime, _ = with_generation(
+        stack, directory, limiter=RateLimiter(rate_per_min=60, burst=1, clock=Clock())
+    )
+    http = client_for(runtime)
+    assert http.post("/v1/query", json={"question": "q"}, headers=SSE).status_code == 401
+    headers = bearer(runtime, "bob")
+    assert stream_query(http, headers).status_code == 200
+    limited = stream_query(http, headers)
+    assert limited.status_code == 429 and limited.json()["error"] == "rate_limited"
+    assert limited.headers["content-type"].startswith("application/json")
+
+
+def test_a_rate_limit_from_the_model_before_the_first_token_is_a_clean_429(
+    stack: Stack, directory: Any
+) -> None:
+    class Busy:
+        provider = "busy"
+
+        def stream(self, request: Any) -> Any:
+            raise RateLimitedError("slow down", retry_after=4)
+
+    answerer = GroundedAnswerer(Busy(), ROLE)  # type: ignore[arg-type]
+    runtime = make_runtime(stack, directory, answerer=answerer, generation_mode="live")
+    response = stream_query(client_for(runtime), bearer(runtime, "bob"))
+    assert response.status_code == 429 and response.headers["retry-after"] == "4"
+    assert response.json()["error"] == "generation_rate_limited"
+    assert runtime.slots.acquire(blocking=False) and runtime.slots.acquire(blocking=False)
+    runtime.slots.release()
+    runtime.slots.release()
+
+
+def test_a_failure_after_some_tokens_ends_the_stream_with_an_error_event(
+    stack: Stack, directory: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Flaky:
+        provider = "flaky"
+
+        def stream(self, request: Any) -> Any:
+            def pieces() -> Any:
+                yield "UK employees "
+                yield "get 29 days "
+                raise LLMError("connection dropped SECRET-DETAIL")
+
+            return pieces()
+
+    answerer = GroundedAnswerer(Flaky(), ROLE)  # type: ignore[arg-type]
+    runtime = make_runtime(stack, directory, answerer=answerer, generation_mode="live")
+    caplog.set_level(logging.INFO, logger="eka.audit")
+    response = stream_query(client_for(runtime), bearer(runtime, "bob"))
+    events = parse_sse(response.text)
+    names = [n for n, _ in events]
+    assert response.status_code == 200 and names[0] == "meta" and names[-1] == "error"
+    assert "done" not in names and "token" in names
+    assert (
+        events[-1][1]["error"] == "generation_unavailable" and "SECRET-DETAIL" not in response.text
+    )
+    audit_events = [json.loads(r.message) for r in caplog.records if r.name == "eka.audit"]
+    assert audit_events[-1]["outcome"] == "error:stream"
+    assert runtime.slots.acquire(blocking=False) and runtime.slots.acquire(blocking=False)
+    runtime.slots.release()
+    runtime.slots.release()  # the slot came back
+
+
+def test_a_streaming_request_to_a_service_without_generation_gets_json(
+    runtime: Runtime,
+) -> None:
+    response = stream_query(client_for(runtime), bearer(runtime, "bob"))
+    assert response.headers["content-type"].startswith("application/json")
+    assert response.json()["retrieval"]["chunks"] and response.json().get("answer") is None
+
+
+def test_streamed_answers_are_audited_with_first_token_time(
+    stack: Stack, directory: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    runtime, _ = with_generation(stack, directory)
+    caplog.set_level(logging.INFO, logger="eka.audit")
+    stream_query(client_for(runtime), bearer(runtime, "bob"))
+    event = [json.loads(r.message) for r in caplog.records if r.name == "eka.audit"][-1]
+    assert event["streamed"] is True and event["ttft_ms"] is not None and event["ttft_ms"] >= 0
+    assert event["outcome"] == "ok" and event["prompt_sha"] == load_prompt().sha
+
+
+def test_streaming_cannot_be_used_to_get_around_access_control(
+    stack: Stack, directory: Any
+) -> None:
+    import re
+
+    def echo(request: Any) -> str:
+        user = request.messages[-1].content
+        texts = re.findall(r"<passage[^>]*>\n(.*?)\n</passage>", user, flags=re.DOTALL)
+        return " ".join(texts) + " [1]"
+
+    runtime, _ = with_generation(stack, directory, handler=echo)
+    http = client_for(runtime)
+    for user in ("bob", "gina"):
+        events = parse_sse(stream_query(http, bearer(runtime, user), SALARY).text)
+        meta = events[0][1]
+        assert RESTRICTED not in [c["uri"] for c in meta["retrieval"]["chunks"]], user
+        # Nothing the model could echo (the passages it was given) comes from the restricted file.
+        everything = json.dumps(events)
+        assert "executive-compensation-bands" not in everything, user
+    alice = parse_sse(stream_query(http, bearer(runtime, "alice"), SALARY).text)
+    assert RESTRICTED in [c["uri"] for c in alice[0][1]["retrieval"]["chunks"]]

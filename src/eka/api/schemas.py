@@ -39,9 +39,41 @@ class RetrievalOut(BaseModel):
     duplicates_collapsed: int
 
 
+class CitationOut(BaseModel):
+    n: int
+    doc_id: str
+    uri: str
+    title: str
+    locator: str
+    version: str | None
+    is_current: bool
+
+
+class UsageOut(BaseModel):
+    input_tokens: int
+    output_tokens: int
+    #: Streamed answers only: wall time from the request arriving to the first token.
+    time_to_first_token_ms: float | None = None
+
+
+class VersionsOut(BaseModel):
+    prompt: str
+    prompt_sha: str
+    model: str
+    retriever: str
+    embedder: str
+
+
 class QueryResponse(BaseModel):
     request_id: str
     retrieval: RetrievalOut
+    #: Set when generation is on. ``answer`` is empty and ``refused`` true on a refusal.
+    answer: str | None = None
+    refused: bool | None = None
+    refusal_reason: str | None = None
+    citations: list[CitationOut] = []
+    usage: UsageOut | None = None
+    versions: VersionsOut | None = None
 
 
 class WhoAmI(BaseModel):

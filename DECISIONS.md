@@ -627,7 +627,7 @@ needs a real one. Golden v2 showed that the same four conflict cases defeat ever
 informal guide that is not superseded sits beside the policy and sometimes ranks first.
 
 **Decision.**
-- **Prompt.** `grounded-v1` lives in `prompts/grounded-v1.md`; its hash is returned in
+- **Prompt.** `grounded-v1` lives in `src/eka/generation/prompts/grounded-v1.md` (inside the package, so the container image carries it); its hash is returned in
   `versions.prompt` with every answer. Passages are delimited, labelled as data, and carry title, uri,
   version and a superseded flag. At most five passages and about 1,500 words go in.
 - **Refusal, two layers.** (1) Before any model call, abstain when the *evidence score*, the best
@@ -644,6 +644,14 @@ informal guide that is not superseded sits beside the policy and sometimes ranks
 - **Streaming.** Providers gain `stream()` (Gemini `streamGenerateContent` with SSE, Groq's
   OpenAI-style stream). The cassette stores the full text and replay re-emits it split by words.
   Time to first token is measured live only and recorded in `RESULTS.md`, never from replay.
+  As built: the API streams only when the client sends `Accept: text/event-stream` and generation is
+  on. Events are `meta` (retrieval and request id), `token`, then `done` with the same object the
+  non-streaming call returns, or `error` after a mid-stream failure. Tokens are provisional: the
+  answer is checked as a whole (links removed, citation markers validated), so a client replaces
+  what it showed with `done`. The start of the reply is held back until it is clear it is not the
+  refusal sentinel, so a refusal never appears as text. The model stream is opened and its first
+  event read before any header is sent, so a rate limit is still a clean 429. Token counts are not
+  reported for streamed answers; the first-token time is.
 - **Basic injection handling.** Passages are data; the system rules say so; links in an answer that
   are not among the sources are removed. The full injection suite is Phase 8.
 - **Quota.** The model is called only when retrieval did not abstain, `max_tokens` is 400, and live

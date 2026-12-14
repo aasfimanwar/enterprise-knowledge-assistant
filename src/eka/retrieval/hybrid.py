@@ -122,4 +122,5 @@ class HybridRetriever:
             dropped_chunk_ids=dense.dropped_chunk_ids + keyword.dropped_chunk_ids,
             timings_ms=timings,
             collapsed=collapsed,
+            evidence_score=dense.evidence_score,
         )

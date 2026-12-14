@@ -68,3 +68,15 @@ claims it needs a test that fails without it. The new tests assert the keyword r
 edits and deletions, and that a stale index fails with an instruction. The same pass found that the
 LITE reranker id in the profile file was a Hugging Face name fastembed does not accept; the fastembed
 id is `Xenova/ms-marco-MiniLM-L-6-v2`.
+
+## 2026-12-06: reproducible retrieval was missing, and replay found it
+
+A test that recorded and replayed model calls failed only when run after other tests. Retrieval
+for one question returned two near-identical chunks in a different order on the second pass, because
+the vector store's scores for copies of one chunk differ by about 1e-8 from call to call. The order
+feeds the model request, which is the recording key, so the replay missed. Lesson: any pipeline stage
+whose output is hashed needs a determinism test of its own; "same input, same output" is not free
+when floating point and ties are involved. Dense retrieval now rounds scores, breaks ties by chunk id
+and widens the fetch past a tie group. A second finding from the same work: a value can legitimately
+appear in two documents with different access lists, so leak tests must check the document a chunk
+came from, not search for the value.

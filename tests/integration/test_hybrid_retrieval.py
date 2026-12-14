@@ -149,3 +149,22 @@ def test_keyword_rows_follow_edits_and_deletions(tmp_path: Path) -> None:
         assert s.state.counts()["keyword_chunks"] == s.state.counts()["chunks"] == 1
     finally:
         s.close()
+
+
+def test_dense_and_hybrid_report_the_best_dense_similarity_and_bm25_reports_none(
+    stack: Stack,
+) -> None:
+    bob = principals_for(DIRECTORY_MODEL.get("bob"))
+    question = "How many days of annual leave do UK employees get?"
+    dense = make(stack, "dense").retrieve(question, bob, 5)
+    assert dense.evidence_score == max(c.score for c in dense.chunks)
+    wide = make(stack, "dense").retrieve(question, bob, 30)  # the pool the hybrid stage asks for
+    hybrid = make(stack, "hybrid").retrieve(question, bob, 5)
+    assert hybrid.evidence_score == pytest.approx(wide.evidence_score)
+    assert make(stack, "bm25").retrieve(question, bob, 5).evidence_score is None
+
+
+def test_with_nothing_visible_there_is_no_evidence_score(stack: Stack) -> None:
+    bob = principals_for(DIRECTORY_MODEL.get("bob"))
+    result = make(stack, "dense").retrieve("anything", bob, 5, departments=("no-such-department",))
+    assert result.chunks == [] and result.evidence_score is None

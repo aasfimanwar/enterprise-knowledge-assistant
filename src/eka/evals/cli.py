@@ -8,19 +8,24 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from pydantic import SecretStr
-
 from eka.config import Settings
 from eka.evals import calibration as cal
-from eka.evals import failures, report, runner
+from eka.evals import failures, refusal, report, runner
 from eka.evals import golden as gold
 from eka.evals.generation import run_generation_eval
 from eka.evals.metrics import AccessOracle
+from eka.generation.grounded import GroundedAnswerer
+from eka.generation.threshold import (
+    THRESHOLD_PATH,
+    RefusalThreshold,
+    ThresholdError,
+    load_threshold,
+)
 from eka.ingestion.state import StateDb
 from eka.llm.base import BudgetExceededError, LLMClient, LLMError, RateLimitedError, ReplayMissError
 from eka.llm.budget import BudgetedClient, RequestBudget
 from eka.llm.config import LLM_CONFIG, ModelRole, load_llm_config
-from eka.llm.providers import GeminiClient, GroqClient
+from eka.llm.factory import MissingKeyError, live_client
 from eka.llm.record_replay import RecordReplayClient
 from eka.principals import load_directory
 from eka.retrieval.factory import DEFAULT_RETRIEVER, RETRIEVER_CHOICES, build_retriever
@@ -99,6 +104,7 @@ def add_eval_parser(sub: Any, add_common: Any) -> None:
     add_common(g)
     split_args(g)
     g.add_argument("--thresholds", type=Path, default=THRESHOLDS)
+    g.add_argument("--refusal-threshold", type=Path, default=THRESHOLD_PATH)
 
     gen = esub.add_parser("generation", help="answer and judge the golden set (record/replay)")
     add_common(gen)
@@ -106,6 +112,18 @@ def add_eval_parser(sub: Any, add_common: Any) -> None:
     gen.add_argument("--mode", choices=("replay", "record", "live"), default="replay")
     gen.add_argument("--cassette", type=Path, default=CASSETTE)
     gen.add_argument("--llm-config", type=Path, default=LLM_CONFIG)
+    gen.add_argument("--answerer", choices=("grounded", "baseline"), default="grounded")
+    gen.add_argument("--threshold", type=Path, default=THRESHOLD_PATH)
+
+    cr0 = esub.add_parser(
+        "calibrate-refusal", help="choose the evidence threshold below which the service refuses"
+    )
+    cr0.add_argument(
+        "run", type=Path, help="a dev retrieval run made with a dense or hybrid retriever"
+    )
+    cr0.add_argument("--golden", type=Path, default=GOLDEN_PATH)
+    cr0.add_argument("--out", type=Path, default=THRESHOLD_PATH)
+    cr0.add_argument("--target", type=float, default=refusal.DEFAULT_TARGET)
 
     ge = esub.add_parser("results-entry", help="print (or append) a RESULTS.md entry for a run")
     ge.add_argument("run", type=Path)
@@ -174,17 +192,10 @@ def _print_retrieval(run: dict[str, Any]) -> None:
 
 
 def _live_client(role: ModelRole, settings: Settings) -> LLMClient:
-    key: SecretStr | None
-    if role.provider == "gemini":
-        key = settings.gemini_api_key
-    elif role.provider == "groq":
-        key = settings.groq_api_key
-    else:
-        raise SystemExit(f"no live client for provider {role.provider!r}")
-    if key is None or not key.get_secret_value().strip():
-        env = f"EKA_{role.provider.upper()}_API_KEY"
-        raise SystemExit(f"{env} is not set; add it to .env (never commit it)")
-    return GeminiClient(key) if role.provider == "gemini" else GroqClient(key)
+    try:
+        return live_client(role, settings)
+    except MissingKeyError as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
@@ -216,6 +227,19 @@ def cmd_eval(args: argparse.Namespace) -> int:
         golden = {c.id: c for c in gold.load_golden(args.golden)}
         ids = failures.failing_ids(loaded, args.metric, require_all=not args.any)
         print(failures.format_failures(loaded, ids, golden, args.metric, require_all=not args.any))
+        return 0
+
+    if sub == "calibrate-refusal":
+        golden_cases = {c.id: c for c in gold.load_golden(args.golden)}
+        try:
+            calibrated = refusal.calibrate(runner.load_run(args.run), golden_cases, args.target)
+        except ValueError as exc:
+            print(f"cannot calibrate: {exc}", file=sys.stderr)
+            return 2
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(calibrated.model_dump_json(indent=1) + "\n", encoding="utf-8")
+        _print_refusal(calibrated)
+        print(f"wrote {args.out}")
         return 0
 
     if sub == "strata":
@@ -298,6 +322,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
                 if thresholds is None:
                     print("no thresholds committed yet: only the leak check is enforced")
                 problems = runner.check_gate(run, thresholds)
+                problems += _refusal_problems(run, args.refusal_threshold)
                 for p in problems:
                     print(f"GATE FAIL: {p}")
                 return 1 if problems else 0
@@ -326,9 +351,22 @@ def _generation(
         budget = RequestBudget(args.data_dir / "llm_budget.json", llm.requests_per_day)
         live_gen = BudgetedClient(_live_client(llm.generator, settings), budget)
         live_judge = BudgetedClient(_live_client(llm.judge, settings), budget)
+    answerer: GroundedAnswerer | None = None
+    if args.answerer == "grounded":
+        tau: float | None = None
+        try:
+            tau = load_threshold(
+                args.threshold,
+                embedder_model=embedder.model_name,
+                embedding_dim=embedder.dim,
+            ).threshold
+        except ThresholdError as exc:
+            print(f"NOTE: {exc}; pre-model refusal is off for this run", file=sys.stderr)
     # One cassette for both roles: the key hashes the model, so the two never collide.
     generator = RecordReplayClient(live_gen, args.cassette, args.mode)
     judge = RecordReplayClient(live_judge, args.cassette, args.mode)
+    if args.answerer == "grounded":
+        answerer = GroundedAnswerer(generator, llm.generator, threshold=tau)
     try:
         run = run_generation_eval(
             retriever,
@@ -344,6 +382,7 @@ def _generation(
             golden_version=version,
             mode=args.mode,
             index_counts=counts,
+            answerer=answerer,
         )
     except ReplayMissError as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
@@ -481,3 +520,40 @@ def _ablate(args: argparse.Namespace) -> int:
         if all(r["leaks"]["cases_with_leak"] == 0 and r["leaks"]["sweep_leaks"] == 0 for r in runs)
         else 1
     )
+
+
+def _refusal_problems(run: dict[str, Any], path: Path) -> list[str]:
+    """A refusal threshold is only valid for the embedder and golden set it was calibrated on."""
+    if not path.exists():
+        print("no refusal threshold committed yet: pre-model refusal is not gated")
+        return []
+    try:
+        found = RefusalThreshold.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return [f"{path} is not a valid refusal threshold file"]
+    problems = []
+    if found.embedder_model != run["system"].get("embedder"):
+        problems.append(
+            f"refusal threshold was calibrated for {found.embedder_model}, not "
+            f"{run['system'].get('embedder')}; recalibrate"
+        )
+    if found.golden_version != run["golden"]["version"]:
+        problems.append(
+            f"refusal threshold was calibrated on {found.golden_version}, not "
+            f"{run['golden']['version']}; recalibrate"
+        )
+    return problems
+
+
+def _print_refusal(t: RefusalThreshold) -> None:
+    over, correct = t.over_refusal, t.correct_refusal
+    print(f"threshold {t.threshold:.4f} (target over-refusal <= {t.over_refusal_target:.0%})")
+    print(f"  over-refusal on {t.n_answerable} answerable dev cases: {report._ci(over)}")
+    print(f"  correct refusal on {t.n_refuse} should-refuse dev cases: {report._ci(correct)}")
+    print("  note: these are scores before the model; the model's own refusal catches more")
+    for stratum, row in t.by_stratum.items():
+        before = row["refused_before_model"]
+        print(
+            f"  {stratum:18} {row['kind']:10} n={row['cases']:3} "
+            f"refused before model {before:3} mean score {row['mean_score']:.3f}"
+        )

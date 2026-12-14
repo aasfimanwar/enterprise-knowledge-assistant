@@ -1,6 +1,6 @@
 # Phase 4 plan: query service, OIDC auth, ACL at query time, Pinecone adapter
 
-Status: ADR-021 to 024 approved 2026-12-05; steps 4a and 4b done, 4c next. Decisions are ADR-021 (API shape), ADR-022 (auth), ADR-023 (Pinecone
+Status: ADR-021 to 024 approved 2026-12-05; steps 4a, 4b and 4c done; 4d (Pinecone adapter) is next, then 4e (compose and CI). Decisions are ADR-021 (API shape), ADR-022 (auth), ADR-023 (Pinecone
 adapter and filter schema) and ADR-024 (grounded generation, refusal, conflicts). Build order and acceptance tests
 below are the contract for each step.
 
@@ -16,7 +16,7 @@ same interface the local store already uses.
 |------|----------|-----------|
 | 4a | Token verifier and dev issuer (ADR-022) | **Done.** 66 auth tests pass, including every hostile-token case below; `whoami` arrives with 4b |
 | 4b | API skeleton with `healthz`, `readyz`, `whoami`, and `query` returning retrieval only (ADR-021) | **Done.** 52 API and security tests pass, including a leak sweep of every user against the restricted questions through the HTTP endpoint |
-| 4c | Grounded generator, evidence-based refusal, conflict handling, streaming (ADR-024) | Replayed generation run scores refusal and conflict metrics; threshold calibration report recorded |
+| 4c | Grounded generator, evidence-based refusal, conflict handling, streaming (ADR-024) | **Done.** Generator, refusal threshold calibration, conflict metrics, API answer path and streaming. Live numbers need your LITE run and recorded model calls |
 | 4d | Pinecone adapter and hydration from SQLite (ADR-023) | Fake-transport tests pass; the manual parity checklist is documented and ready to run |
 | 4e | `api` service in compose (`core` profile), CI smoke, docs | `/healthz` answers, an unauthenticated query is 401, memory under 1 GiB |
 
@@ -74,3 +74,38 @@ comes from SQLite, never from Pinecone.
   sensitive is revealed, but it is a known ordering quirk of the framework.
 - Qdrant's local store takes a file lock, so the API and an ingest run cannot use the same data
   folder at the same time. 4e documents the order: ingest, then start the API.
+
+## Notes from building 4c, part 1
+
+- **Retrieval was not reproducible, and replay found it.** The recorded-generation test failed only
+  after other tests had run. The cause: copies of one chunk score the same up to float noise of
+  about 1e-8 that changes between calls, so near-tied chunks came back in a different order, and a
+  different subset at the cut. The retrieval order feeds the model request, so a recording could
+  miss. Dense retrieval now ranks on scores rounded to 5 places, breaks ties by chunk id, and
+  widens its fetch until the cut is clear of any tie group. Three tests cover it (a shuffling store,
+  a large tie group, float noise). Numbers in `RESULTS.md` made before this change may move
+  slightly on re-run; the CI floors are lower bounds and should still hold.
+- **One value can live in two documents with different access lists.** The contact mobile number is
+  in the HR contact sheet (HR only) and in the operations emergency list (operations and HR), so a
+  member of operations seeing it through the second document is correct. The planted ground truth
+  lists only the first document. The API leak test therefore checks each returned chunk's document
+  against the access oracle instead of searching answer text for a needle. Redacting personal data
+  in documents someone is allowed to read is Phase 8.
+- **Evidence scores are now recorded on every retrieval case**, which is what the refusal
+  threshold is calibrated from. Runs made before this change do not have them.
+- **The service refuses to answer unless generation is fully ready:** a threshold calibrated for the
+  loaded embedder, a model configuration and a client. Anything missing is a readiness problem and
+  a 503, never an answer without a gate.
+
+## Notes from building 4c, part 2 (streaming)
+
+- Streaming goes through the same recordings as ordinary calls. A streamed call stores its full text
+  under the same request key, replay re-emits any recording word by word, and an abandoned stream is
+  never recorded.
+- A mid-stream provider failure cannot change the HTTP status any more, so it ends the stream with an
+  `error` event and an audit outcome of `error:stream`. Failures before the first token are ordinary
+  429 or 503 responses.
+- A client that disconnects mid-answer closes the stream, which gives its concurrency slot back and
+  audits `client_closed`. The framework's test client buffers whole responses, so this one path is
+  covered by reading the code and by the normal-completion and error-path slot tests, not by a test
+  that actually hangs up. It will be exercised for real in 4e against the running container.

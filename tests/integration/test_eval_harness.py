@@ -335,3 +335,111 @@ def test_a_gate_run_with_a_different_retriever_than_the_thresholds_fails(harness
     assert any("thresholds are for retriever dense-v1" in p for p in problems)
     legacy = {k: v for k, v in thresholds.items() if k != "retriever"}  # written before Phase 3
     assert runner.check_gate(run, legacy) == []
+
+
+# ---- grounded answerer in the evaluation ------------------------------------------------------
+
+
+def grounded_clients(
+    cases: list[gold.GoldenCase], cassette: Path, mode: str = "record"
+) -> tuple[Any, Any, FakeClient, FakeClient]:
+    by_question = {c.question: c for c in cases}
+
+    def generator(req: LLMRequest) -> str:
+        user = req.messages[-1].content
+        case = by_question[user.rsplit("Question: ", 1)[1]]
+        if case.expected_behavior == "refuse":
+            return "NOT_ENOUGH_EVIDENCE"
+        if case.value and case.value.lower() in user.lower():
+            return f"{case.value} [1]"
+        return "See the policy [1]."
+
+    def judge(req: LLMRequest) -> str:
+        answer = (
+            req.messages[-1].content.rsplit("Assistant's answer:\n", 1)[1].split("\n\nGrade")[0]
+        )
+        ok = "[1]" in answer
+        return json.dumps({"faithful": ok, "correct": ok, "relevant": True, "reason": "fake"})
+
+    fake_gen, fake_judge = FakeClient(generator), FakeClient(judge)
+    live = mode != "replay"
+    return (
+        RecordReplayClient(fake_gen if live else None, cassette, mode),  # type: ignore[arg-type]
+        RecordReplayClient(fake_judge if live else None, cassette, mode),  # type: ignore[arg-type]
+        fake_gen,
+        fake_judge,
+    )
+
+
+def grounded_run(
+    h: Harness,
+    cases: list[gold.GoldenCase],
+    gen: Any,
+    judge: Any,
+    threshold: float | None,
+) -> dict[str, Any]:
+    from eka.generation.grounded import GroundedAnswerer
+
+    return run_generation_eval(
+        h.retriever,
+        h.timer,
+        cases,
+        oracle=h.oracle,
+        directory=h.directory,
+        generator=gen,
+        judge=judge,
+        llm=LLM,
+        profile="hashing",
+        split="dev",
+        golden_version=h.version,
+        mode="record",
+        index_counts={},
+        answerer=GroundedAnswerer(gen, LLM.generator, threshold=threshold),
+    )
+
+
+def test_the_grounded_answerer_is_recorded_scored_and_replayed(
+    harness: Harness, tmp_path: Path
+) -> None:
+    cases = gold.select_split(harness.cases, "dev")[::4]
+    cassette = tmp_path / "llm.jsonl"
+    gen, judge, fake_gen, _ = grounded_clients(cases, cassette)
+    first = grounded_run(harness, cases, gen, judge, threshold=None)
+    assert first["system"]["answerer"] == "grounded"
+    assert first["system"]["generation_prompt"] == "grounded-v1"
+    assert len(first["system"]["generation_prompt_sha"]) == 12
+    assert first["system"]["refusal_threshold"] is None
+    assert first["generator_calls"] == fake_gen.calls > 0 and first["refused_before_model"] == 0
+    assert {"correct_refusal", "over_refusal", "has_citation"} <= set(first["metrics"])
+    conflict = [c for c in cases if c.distractor_uris]
+    assert conflict, "the sample must include conflict cases"
+    for key in ("authoritative_cited", "distractor_cited", "conflict_correct"):
+        assert key in first["metrics"] and 0 <= first["metrics"][key]["mean"] <= 1
+
+    gen2, judge2, g2, j2 = grounded_clients(cases, cassette, "replay")
+    second = grounded_run(harness, cases, gen2, judge2, threshold=None)
+    assert g2.calls == 0 and j2.calls == 0 and second["metrics"] == first["metrics"]
+
+
+def test_a_high_threshold_refuses_everything_before_any_model_call(
+    harness: Harness, tmp_path: Path
+) -> None:
+    cases = gold.select_split(harness.cases, "dev")[::6]
+    gen, judge, fake_gen, fake_judge = grounded_clients(cases, tmp_path / "llm.jsonl")
+    run = grounded_run(harness, cases, gen, judge, threshold=2.0)  # cosine never reaches 2
+    assert fake_gen.calls == 0 and fake_judge.calls == 0 and run["generator_calls"] == 0
+    assert run["refused_before_model"] == len(cases)
+    assert run["system"]["refusal_threshold"] == 2.0
+    assert {c["refusal_reason"] for c in run["cases"]} == {"insufficient_evidence"}
+    assert run["metrics"]["over_refusal"]["mean"] == 1.0
+    assert run["metrics"]["correct_refusal"]["mean"] == 1.0
+
+
+def test_changing_the_threshold_changes_the_run_configuration(
+    harness: Harness, tmp_path: Path
+) -> None:
+    cases = gold.select_split(harness.cases, "dev")[:6]
+    gen, judge, _, _ = grounded_clients(cases, tmp_path / "llm.jsonl")
+    a = grounded_run(harness, cases, gen, judge, threshold=None)
+    b = grounded_run(harness, cases, gen, judge, threshold=2.0)
+    assert a["config_hash"] != b["config_hash"]

@@ -158,3 +158,161 @@ def test_the_default_retriever_is_hybrid_without_the_reranker() -> None:
     from eka.retrieval.factory import DEFAULT_RETRIEVER
 
     assert DEFAULT_RETRIEVER == "hybrid"
+
+
+def _dense(store: Any, state: Any) -> Any:
+    """A DenseRetriever over a stub store (typed Any so the stubs need not subclass VectorStore)."""
+    from eka.embedding.hashing import HashingEmbedder
+    from eka.retrieval.baseline import DenseRetriever
+
+    return DenseRetriever(HashingEmbedder(), store, state)
+
+
+def test_dense_retrieval_breaks_exact_ties_by_chunk_id_whatever_order_the_store_uses() -> None:
+    import random
+
+    from eka.ingestion.state import StateDb
+    from eka.vectorstore.base import Hit, QueryFilter
+
+    def payload(cid: str) -> dict[str, Any]:
+        return {
+            "doc_id": f"d-{cid}",
+            "uri": f"{cid}.md",
+            "title": cid,
+            "locator": "p1",
+            "text": f"text {cid}",
+            "department": "hr",
+            "sensitivity": "internal",
+            "source": "s",
+        }
+
+    ids = [f"c{i:02d}" for i in range(14)]
+    # six tied at the top, then descending scores: the boundary of top_k=5 falls inside the tie
+    scores = {cid: (0.9 if i < 6 else 0.5 - i / 100) for i, cid in enumerate(ids)}
+
+    class Store:
+        def __init__(self, seed: int) -> None:
+            self.rng = random.Random(seed)  # noqa: S311  test shuffling, not security
+
+        def query(self, vector: Any, top_k: int, flt: QueryFilter) -> list[Hit]:
+            order = ids[:]
+            self.rng.shuffle(order)  # a different tie order on every call
+            ranked = sorted(order, key=lambda c: -scores[c])  # stable: ties stay shuffled
+            return [Hit(id=c, score=scores[c], payload=payload(c)) for c in ranked[:top_k]]
+
+    state = StateDb()
+    with state.transaction() as conn:
+        for cid in ids:
+            conn.execute(
+                "INSERT INTO documents (doc_id, source, uri, title, doc_type, content_hash, "
+                "meta_hash, department, sensitivity, acl_json, last_modified, status, is_current, "
+                "last_synced) VALUES (?, 's', ?, ?, 'md', 'h', 'm', 'hr', 'internal', ?, "
+                "'t', 'active', 1, 't')",
+                (f"d-{cid}", f"{cid}.md", cid, '["*"]'),
+            )
+    results = [
+        [c.chunk_id for c in _dense(Store(seed), state).retrieve("q", frozenset({"*"}), 5).chunks]
+        for seed in range(8)
+    ]
+    assert all(r == ["c00", "c01", "c02", "c03", "c04"] for r in results)
+
+
+def test_a_tie_group_larger_than_the_first_fetch_is_still_resolved_by_chunk_id() -> None:
+    import random
+
+    from eka.ingestion.state import StateDb
+    from eka.vectorstore.base import Hit, QueryFilter
+
+    ids = [f"c{i:02d}" for i in range(40)]
+    scores = {cid: (0.8 if i < 30 else 0.1) for i, cid in enumerate(ids)}  # 30 chunks tied
+
+    class Store:
+        def __init__(self, seed: int) -> None:
+            self.rng = random.Random(seed)  # noqa: S311  test shuffling, not security
+            self.limits: list[int] = []
+
+        def query(self, vector: Any, top_k: int, flt: QueryFilter) -> list[Hit]:
+            self.limits.append(top_k)
+            order = ids[:]
+            self.rng.shuffle(order)
+            ranked = sorted(order, key=lambda c: -scores[c])
+            payload = {
+                "doc_id": "d",
+                "uri": "u.md",
+                "title": "t",
+                "locator": "p",
+                "text": "x",
+                "department": "hr",
+                "sensitivity": "internal",
+                "source": "s",
+            }
+            return [Hit(id=c, score=scores[c], payload=payload) for c in ranked[:top_k]]
+
+    state = StateDb()
+    with state.transaction() as conn:
+        conn.execute(
+            "INSERT INTO documents (doc_id, source, uri, title, doc_type, content_hash, meta_hash, "
+            "department, sensitivity, acl_json, last_modified, status, is_current, last_synced) "
+            "VALUES ('d', 's', 'u.md', 't', 'md', 'h', 'm', 'hr', 'internal', ?, 't', 'active', 1, "
+            "'t')",
+            ('["*"]',),
+        )
+    stores = [Store(seed) for seed in range(6)]
+    results = [
+        [c.chunk_id for c in _dense(st, state).retrieve("q", frozenset({"*"}), 5).chunks]
+        for st in stores
+    ]
+    assert all(r == ["c00", "c01", "c02", "c03", "c04"] for r in results)
+    assert max(max(st.limits) for st in stores) > 15  # it widened the fetch until the tie ended
+
+
+def test_float_noise_in_the_scores_cannot_reorder_copies_of_a_chunk() -> None:
+    import random
+
+    from eka.ingestion.state import StateDb
+    from eka.vectorstore.base import Hit, QueryFilter
+
+    ids = [f"c{i:02d}" for i in range(12)]
+
+    class Store:
+        def __init__(self, seed: int) -> None:
+            self.rng = random.Random(seed)  # noqa: S311  test noise, not security
+
+        def query(self, vector: Any, top_k: int, flt: QueryFilter) -> list[Hit]:
+            payload = {
+                "doc_id": "d",
+                "uri": "u.md",
+                "title": "t",
+                "locator": "p",
+                "text": "x",
+                "department": "hr",
+                "sensitivity": "internal",
+                "source": "s",
+            }
+            # Eight copies of one chunk, each with +-1e-8 of noise, then clearly lower scores.
+            hits = [
+                Hit(
+                    id=c,
+                    score=0.2314523 + (self.rng.random() - 0.5) * 2e-8 if i < 8 else 0.1,
+                    payload=payload,
+                )
+                for i, c in enumerate(ids)
+            ]
+            return sorted(hits, key=lambda h: -h.score)[:top_k]
+
+    state = StateDb()
+    with state.transaction() as conn:
+        conn.execute(
+            "INSERT INTO documents (doc_id, source, uri, title, doc_type, content_hash, meta_hash, "
+            "department, sensitivity, acl_json, last_modified, status, is_current, last_synced) "
+            "VALUES ('d', 's', 'u.md', 't', 'md', 'h', 'm', 'hr', 'internal', ?, 't', 'active', 1, "
+            "'t')",
+            ('["*"]',),
+        )
+    orders = {
+        tuple(
+            c.chunk_id for c in _dense(Store(seed), state).retrieve("q", frozenset({"*"}), 5).chunks
+        )
+        for seed in range(25)
+    }
+    assert orders == {("c00", "c01", "c02", "c03", "c04")}

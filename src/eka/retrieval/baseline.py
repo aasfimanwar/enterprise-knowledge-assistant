@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -11,9 +12,15 @@ from eka.documents import PUBLIC_PRINCIPAL
 from eka.embedding.base import Embedder
 from eka.ingestion.state import StateDb
 from eka.principals import acl_allows
-from eka.vectorstore.base import QueryFilter, VectorStore
+from eka.vectorstore.base import Hit, QueryFilter, VectorStore
 
 log = logging.getLogger(__name__)
+
+TIE_SLACK = 10
+MAX_TIE_FETCH = 256
+# Cosine scores from the store carry float noise of about 1e-8 that changes from call to call, so
+# two copies of one chunk are not bit-for-bit tied. Differences below 1e-5 mean nothing.
+SCORE_DIGITS = 5
 
 
 @dataclass(frozen=True)
@@ -62,6 +69,9 @@ class RetrievalResult:
     timings_ms: dict[str, float] = field(default_factory=dict)
     #: Identical chunks removed after access filtering (hybrid retrievers only).
     collapsed: int = 0
+    #: Best dense cosine similarity among chunks the caller may see. Comparable across queries,
+    #: unlike fused rank scores; None when the retriever has no dense stage (ADR-024).
+    evidence_score: float | None = None
 
 
 class DenseRetriever:
@@ -72,6 +82,30 @@ class DenseRetriever:
 
     def describe(self) -> dict[str, Any]:
         return {"retriever": "dense-v1"}
+
+    def _ranked_hits(self, vector: Sequence[float], top_k: int, flt: QueryFilter) -> list[Hit]:
+        """Hits ordered by score, then chunk id, with the cut at ``top_k`` made reproducible.
+
+        Copies of one chunk score the same up to float noise, and a store may return such ties in
+        any order, or pick a different subset of a tie group at its limit, from one call to the
+        next. So scores are compared at ``SCORE_DIGITS`` places, and the fetch widens until the
+        last hit scores strictly below the one at the cut: every chunk tied at the cut is then in
+        hand and the choice among them is made by chunk id, not by the store. Anything recorded
+        from a result (a model request, say) is then repeatable.
+        """
+        fetch = top_k + max(top_k, TIE_SLACK)
+        while True:
+            hits = sorted(
+                self.store.query(vector, fetch, flt),
+                key=lambda h: (-round(h.score, SCORE_DIGITS), h.id),
+            )
+            exhausted = len(hits) < fetch
+            separated = len(hits) > top_k and round(hits[-1].score, SCORE_DIGITS) < round(
+                hits[top_k - 1].score, SCORE_DIGITS
+            )
+            if exhausted or separated or fetch >= MAX_TIE_FETCH:
+                return hits
+            fetch *= 2
 
     def retrieve(
         self,
@@ -87,9 +121,11 @@ class DenseRetriever:
         t0 = time.perf_counter()
         vector = self.embedder.embed_query(query)
         t1 = time.perf_counter()
-        hits = self.store.query(vector, top_k, flt)
+        hits = self._ranked_hits(vector, top_k, flt)
         result = RetrievalResult(chunks=[])
         for hit in hits:
+            if len(result.chunks) >= top_k:
+                break
             sot_acl = self.state.acl_for(hit.payload["doc_id"])
             if sot_acl is None or not acl_allows(sot_acl, principals):
                 log.error("ACL re-check rejected chunk %s from the store result", hit.id)
@@ -102,4 +138,5 @@ class DenseRetriever:
             "embed": (t1 - t0) * 1000,
             "vector_search_and_recheck": (t2 - t1) * 1000,
         }
+        result.evidence_score = max((c.score for c in result.chunks), default=None)
         return result

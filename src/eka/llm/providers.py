@@ -11,15 +11,19 @@ import json
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from pydantic import SecretStr
 
-from eka.llm.base import LLMError, LLMRequest, LLMResponse, RateLimitedError
+from eka.llm.base import LLMError, LLMRequest, LLMResponse, RateLimitedError, word_pieces
 
 #: (url, headers, body, timeout) -> (status, response headers, response body)
 Transport = Callable[[str, dict[str, str], bytes, float], tuple[int, dict[str, str], bytes]]
+#: Same, but the body arrives as lines, so the caller can use text before the reply has finished.
+StreamTransport = Callable[
+    [str, dict[str, str], bytes, float], tuple[int, dict[str, str], Iterator[bytes]]
+]
 MAX_ATTEMPTS = 3
 
 
@@ -36,6 +40,84 @@ def urllib_transport(
         return exc.code, dict(exc.headers.items()), exc.read()
     except (urllib.error.URLError, TimeoutError) as exc:
         raise LLMError(f"network error: {exc}") from exc
+
+
+def urllib_stream_transport(
+    url: str, headers: dict[str, str], body: bytes, timeout: float
+) -> tuple[int, dict[str, str], Iterator[bytes]]:
+    if not url.startswith("https://"):
+        raise LLMError("only https endpoints are allowed")
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")  # noqa: S310
+    try:
+        resp = urllib.request.urlopen(req, timeout=timeout)  # noqa: S310
+    except urllib.error.HTTPError as exc:
+        return exc.code, dict(exc.headers.items()), iter([exc.read()])
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise LLMError(f"network error: {exc}") from exc
+
+    def lines() -> Iterator[bytes]:
+        try:
+            yield from resp
+        except (OSError, TimeoutError) as exc:
+            raise LLMError(f"stream interrupted: {exc}") from exc
+        finally:
+            resp.close()
+
+    return resp.status, dict(resp.headers.items()), lines()
+
+
+def _retry_after(headers: dict[str, str]) -> float | None:
+    lowered = {k.lower(): v for k, v in headers.items()}
+    try:
+        return float(lowered.get("retry-after", ""))
+    except ValueError:
+        return None
+
+
+def _post_stream(
+    transport: StreamTransport,
+    sleep: Callable[[float], None],
+    url: str,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    timeout: float,
+) -> Iterator[bytes]:
+    """Open a streaming call. Rate limits and server errors are handled here, before the first
+    byte reaches the caller, so a failure can still be reported as an ordinary error response."""
+    body = json.dumps(payload).encode("utf-8")
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        status, resp_headers, lines = transport(url, headers, body, timeout)
+        if status == 429:
+            wait = _retry_after(resp_headers)
+            if attempt < MAX_ATTEMPTS:
+                sleep(min(wait if wait is not None else 2.0**attempt, 60.0))
+                continue
+            raise RateLimitedError("provider returned 429 after retries", wait)
+        if status >= 500 and attempt < MAX_ATTEMPTS:
+            sleep(2.0**attempt)
+            continue
+        if status != 200:
+            detail = b"".join(lines)[:200].decode("utf-8", "replace")
+            raise LLMError(f"HTTP {status}: {detail}")
+        return lines
+    raise LLMError("unreachable")  # pragma: no cover
+
+
+def _sse_events(lines: Iterator[bytes]) -> Iterator[dict[str, Any]]:
+    """The JSON objects in a server-sent-events stream. ``data: [DONE]`` ends it."""
+    for raw in lines:
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            return
+        try:
+            event = json.loads(data)
+        except json.JSONDecodeError as exc:
+            raise LLMError("the provider sent an unreadable stream event") from exc
+        if isinstance(event, dict):
+            yield event
 
 
 def _post_json(
@@ -73,6 +155,10 @@ def _post_json(
 class GeminiClient:
     provider = "gemini"
     URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    STREAM_URL = (
+        "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent"
+        "?alt=sse"
+    )
 
     def __init__(
         self,
@@ -80,13 +166,15 @@ class GeminiClient:
         transport: Transport = urllib_transport,
         sleep: Callable[[float], None] = time.sleep,
         timeout: float = 60.0,
+        stream_transport: StreamTransport = urllib_stream_transport,
     ) -> None:
         self._key = api_key
         self._transport = transport
+        self._stream_transport = stream_transport
         self._sleep = sleep
         self._timeout = timeout
 
-    def complete(self, request: LLMRequest) -> LLMResponse:
+    def _payload(self, request: LLMRequest) -> dict[str, Any]:
         system = "\n\n".join(m.content for m in request.messages if m.role == "system")
         contents = [
             {"role": "model" if m.role == "assistant" else "user", "parts": [{"text": m.content}]}
@@ -102,6 +190,32 @@ class GeminiClient:
         payload: dict[str, Any] = {"contents": contents, "generationConfig": config}
         if system:
             payload["systemInstruction"] = {"parts": [{"text": system}]}
+        return payload
+
+    def stream(self, request: LLMRequest) -> Iterator[str]:
+        lines = _post_stream(
+            self._stream_transport,
+            self._sleep,
+            self.STREAM_URL.format(model=request.model),
+            {"Content-Type": "application/json", "x-goog-api-key": self._key.get_secret_value()},
+            self._payload(request),
+            self._timeout,
+        )
+        return self._pieces(lines)
+
+    @staticmethod
+    def _pieces(lines: Iterator[bytes]) -> Iterator[str]:
+        for event in _sse_events(lines):
+            try:
+                parts = event["candidates"][0]["content"]["parts"]
+            except (KeyError, IndexError, TypeError):
+                continue  # for example a final usage-only event
+            text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+            if text:
+                yield text
+
+    def complete(self, request: LLMRequest) -> LLMResponse:
+        payload = self._payload(request)
         data = _post_json(
             self._transport,
             self._sleep,
@@ -135,13 +249,15 @@ class GroqClient:
         transport: Transport = urllib_transport,
         sleep: Callable[[float], None] = time.sleep,
         timeout: float = 60.0,
+        stream_transport: StreamTransport = urllib_stream_transport,
     ) -> None:
         self._key = api_key
         self._transport = transport
+        self._stream_transport = stream_transport
         self._sleep = sleep
         self._timeout = timeout
 
-    def complete(self, request: LLMRequest) -> LLMResponse:
+    def _payload(self, request: LLMRequest) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": request.model,
             "messages": [m.model_dump() for m in request.messages],
@@ -150,14 +266,42 @@ class GroqClient:
         }
         if request.json_mode:
             payload["response_format"] = {"type": "json_object"}
+        return payload
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self._key.get_secret_value()}",
+        }
+
+    def stream(self, request: LLMRequest) -> Iterator[str]:
+        lines = _post_stream(
+            self._stream_transport,
+            self._sleep,
+            self.URL,
+            self._headers(),
+            {**self._payload(request), "stream": True},
+            self._timeout,
+        )
+        return self._pieces(lines)
+
+    @staticmethod
+    def _pieces(lines: Iterator[bytes]) -> Iterator[str]:
+        for event in _sse_events(lines):
+            try:
+                text = event["choices"][0]["delta"].get("content")
+            except (KeyError, IndexError, TypeError, AttributeError):
+                continue
+            if isinstance(text, str) and text:
+                yield text
+
+    def complete(self, request: LLMRequest) -> LLMResponse:
+        payload = self._payload(request)
         data = _post_json(
             self._transport,
             self._sleep,
             self.URL,
-            {
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self._key.get_secret_value()}",
-            },
+            self._headers(),
             payload,
             self._timeout,
         )
@@ -183,7 +327,13 @@ class FakeClient:
     def __init__(self, handler: Callable[[LLMRequest], str]) -> None:
         self._handler = handler
         self.calls = 0
+        self.streams = 0
 
     def complete(self, request: LLMRequest) -> LLMResponse:
         self.calls += 1
         return LLMResponse(text=self._handler(request), model=request.model, provider=self.provider)
+
+    def stream(self, request: LLMRequest) -> Iterator[str]:
+        """The reply a word at a time; the pieces join back to the text."""
+        self.streams += 1
+        return iter(word_pieces(self._handler(request)))

@@ -177,6 +177,7 @@ def run_retrieval_eval(
                     {"chunk_id": c.chunk_id, "uri": c.uri, "score": round(c.score, 6)}
                     for c in result.chunks
                 ],
+                "evidence_score": result.evidence_score,
                 "metrics": case_metrics(ranked, case),
                 "leaked_uris": sorted(set(leaked) | set(forbidden)),
                 "latency_ms": round(total_ms, 3),

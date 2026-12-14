@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     rate_limit_per_min: int = 20
     rate_burst: int = 5
     max_concurrent_queries: int = 2
+    # Generation (ADR-024). "off" serves retrieval only; "replay" answers from recordings;
+    # "record" and "live" call the model within the daily budget.
+    generation_mode: Literal["off", "replay", "record", "live"] = "off"
+    cassette_path: Path = Path("evals/cassettes/llm.jsonl")
+    llm_config_path: Path | None = None
+    refusal_threshold_path: Path = Path("evals/refusal_threshold.json")
 
 
 def load_profile(settings: Settings) -> ModelProfile:

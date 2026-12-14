@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from typing import Any
 
 audit_log = logging.getLogger("eka.audit")
 
@@ -27,6 +28,7 @@ def emit(
     retriever: str | None = None,
     chunk_ids: list[str] | None = None,
     shown_chunk_ids: list[str] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     event = {
         "event": "query",
@@ -38,5 +40,6 @@ def emit(
         "retriever": retriever,
         "retrieved_chunk_ids": chunk_ids or [],
         "shown_chunk_ids": shown_chunk_ids or [],
+        **(extra or {}),
     }
     audit_log.info(json.dumps(event, sort_keys=True))

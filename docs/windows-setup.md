@@ -178,3 +178,30 @@ docker compose --profile tools run --rm cli eval gate --profile lite
 ```
 
 The gate should pass. Commit `evals/thresholds.json` in the same commit as the code change.
+
+## 11. Calibrate the refusal threshold and try grounded generation (Phase 4, step 4c)
+
+Retrieval now ranks near-tied chunks reproducibly and records the best dense similarity per case, so
+make a fresh LITE run before calibrating (older run files do not have the scores). One command per
+line, in order:
+
+```powershell
+docker compose --profile verify run --rm --build verify
+docker compose --profile tools build cli
+docker compose --profile tools run --rm cli eval gate --profile lite
+docker compose --profile tools run --rm cli eval retrieval --profile lite --split dev
+docker compose --profile tools run --rm cli eval calibrate-refusal data/evals/runs/<the run file the previous command printed>.json
+```
+
+The last command writes `evals/refusal_threshold.json` and prints the threshold, the over-refusal rate
+on answerable dev cases (target 5% or less) and the correct-refusal rate on cases that should be
+refused, each with an interval. Paste that output. Commit the file: the CI gate then also fails if the
+embedder or golden set ever changes without a recalibration.
+
+With model keys set (section 7), a small live smoke run of the new grounded generator:
+
+```powershell
+docker compose --profile tools run --rm cli eval generation --profile lite --mode record --limit 20
+```
+
+Without keys, everything above except this last command works.

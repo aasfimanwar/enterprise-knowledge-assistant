@@ -216,3 +216,60 @@ def test_strata_command_prints_one_row_per_stratum(
     out = capsys.readouterr().out
     assert "recall@5 by stratum" in out and "paraphrase" in out and "answerable" in out
     assert "dense-v1" in out and "hybrid-v1" in out
+
+
+def _reportable_run_file(data_dir: Path, tmp_path: Path) -> Path:
+    main(["eval", "retrieval", *base(data_dir, tmp_path), "--retriever", "hybrid"])
+    path = next(tmp_path.glob("retrieval-*.json"))
+    run = json.loads(path.read_text(encoding="utf-8"))
+    run["reportable"] = True  # pretend this was a LITE run: only the plumbing is under test
+    path.write_text(json.dumps(run), encoding="utf-8")
+    return path
+
+
+def test_calibrate_refusal_writes_a_threshold_bound_to_the_embedder_and_golden_set(
+    data_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_file = _reportable_run_file(data_dir, tmp_path)
+    out = tmp_path / "refusal_threshold.json"
+    capsys.readouterr()
+    code = main(
+        ["eval", "calibrate-refusal", str(run_file), "--golden", str(GOLDEN), "--out", str(out)]
+    )
+    text = capsys.readouterr().out
+    assert code == 0 and "over-refusal on" in text and "correct refusal on" in text
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    run = json.loads(run_file.read_text(encoding="utf-8"))
+    assert saved["embedder_model"] == run["system"]["embedder"]
+    assert saved["golden_version"] == run["golden"]["version"] and saved["n_answerable"] > 50
+
+
+def test_calibrate_refusal_refuses_a_stand_in_embedder(
+    data_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(["eval", "retrieval", *base(data_dir, tmp_path), "--limit", "30"])
+    run_file = next(tmp_path.glob("retrieval-*.json"))
+    code = main(["eval", "calibrate-refusal", str(run_file), "--golden", str(GOLDEN),
+                 "--out", str(tmp_path / "t.json")])  # fmt: skip
+    assert code == 2 and "stand-in" in capsys.readouterr().err
+    assert not (tmp_path / "t.json").exists()
+
+
+def test_the_gate_fails_when_the_refusal_threshold_belongs_to_another_embedder(
+    data_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_file = _reportable_run_file(data_dir, tmp_path / "a")
+    stale = tmp_path / "stale.json"
+    main(["eval", "calibrate-refusal", str(run_file), "--golden", str(GOLDEN), "--out", str(stale)])
+    data = json.loads(stale.read_text(encoding="utf-8"))
+    data["embedder_model"] = "some-other-model"
+    stale.write_text(json.dumps(data), encoding="utf-8")
+    capsys.readouterr()
+    gate_args = [
+        "eval", "gate", *base(data_dir, tmp_path / "b"),
+        "--thresholds", str(tmp_path / "none.json"),
+        "--refusal-threshold", str(stale), "--limit", "30",
+    ]  # fmt: skip
+    code = main(gate_args)
+    out = capsys.readouterr().out
+    assert code == 1 and "recalibrate" in out and "GATE FAIL" in out

@@ -6,28 +6,40 @@ token, and anything that goes wrong closes rather than opens.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from eka import __version__
 from eka.api import audit
 from eka.api.runtime import Runtime, build_runtime
-from eka.api.schemas import ChunkOut, QueryRequest, QueryResponse, RetrievalOut, WhoAmI
+from eka.api.schemas import (
+    ChunkOut,
+    CitationOut,
+    QueryRequest,
+    QueryResponse,
+    RetrievalOut,
+    UsageOut,
+    VersionsOut,
+    WhoAmI,
+)
 from eka.api.security import MAX_BODY_BYTES, BodyLimitMiddleware, bearer_token
 from eka.auth.dev_issuer import build_router
 from eka.auth.jwks import AuthUnavailableError
 from eka.auth.verifier import AuthError, Identity
 from eka.config import Settings, load_profile
+from eka.generation.grounded import GroundedAnswer
+from eka.llm.base import BudgetExceededError, RateLimitedError
 
 log = logging.getLogger(__name__)
 
@@ -152,7 +164,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         body: QueryRequest,
         request: Request,
         identity: Identity = Depends(identity_dep),  # noqa: B008
-    ) -> QueryResponse:
+    ) -> Any:
         rt: Runtime = request.app.state.runtime
         request_id: str = request.state.request_id
         started = time.perf_counter()
@@ -179,43 +191,192 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         if not rt.slots.acquire(blocking=False):
             done("busy")
             raise ApiError(429, "busy", {"Retry-After": "1"})
+        # Streaming applies only when there is a generator to stream from.
+        streaming = rt.answerer is not None and "text/event-stream" in request.headers.get(
+            "accept", ""
+        )
+        answered: GroundedAnswer | None = None
+        events: Iterator[tuple[str, str | GroundedAnswer]] | None = None
+        first: tuple[str, str | GroundedAnswer] | None = None
+        keep_slot = False  # a stream holds its slot until it ends
         try:
-            with rt.lock:
-                result = retriever.retrieve(body.question, identity.principals, body.top_k)
-        except Exception:
-            log.exception("retrieval failed")
-            done("error:retrieval")
-            raise ApiError(503, "retrieval_unavailable") from None
+            try:
+                with rt.lock:
+                    result = retriever.retrieve(body.question, identity.principals, body.top_k)
+            except Exception:
+                log.exception("retrieval failed")
+                done("error:retrieval")
+                raise ApiError(503, "retrieval_unavailable") from None
+            retrieved_ids = [c.chunk_id for c in result.chunks]
+            if rt.answerer is not None:
+                try:
+                    if streaming:
+                        # Opening the stream and reading its first event happen before any
+                        # response header is sent, so a rate limit is still a clean 429.
+                        events = rt.answerer.answer_stream(
+                            body.question, result.chunks, result.evidence_score
+                        )
+                        first = next(events)
+                    else:
+                        answered = rt.answerer.answer(
+                            body.question, result.chunks, result.evidence_score
+                        )
+                except (RateLimitedError, BudgetExceededError) as exc:
+                    wait = getattr(exc, "retry_after", None) or 60
+                    done("error:generation_rate_limited", chunk_ids=retrieved_ids)
+                    headers = {"Retry-After": str(math.ceil(wait))}
+                    raise ApiError(429, "generation_rate_limited", headers) from None
+                except Exception as exc:  # a replay miss, a provider error, anything else
+                    log.error("generation failed: %s", type(exc).__name__)
+                    done("error:generation", chunk_ids=retrieved_ids)
+                    raise ApiError(503, "generation_unavailable") from None
+            keep_slot = streaming
         finally:
-            rt.slots.release()
+            if not keep_slot:
+                rt.slots.release()
 
-        chunks = [
-            ChunkOut(
-                n=i,
-                chunk_id=c.chunk_id,
-                doc_id=c.doc_id,
-                uri=c.uri,
-                title=c.title,
-                locator=c.locator,
-                version=c.version,
-                is_current=c.is_current,
-                score=round(c.score, 6),
-                text=c.text,
-            )
-            for i, c in enumerate(result.chunks, start=1)
-        ]
+        chunks = _chunks_out(result.chunks)
         if result.acl_dropped:
             log.error("access re-check removed %d chunk(s)", result.acl_dropped)
         ids = [c.chunk_id for c in chunks]
-        done("ok", chunk_ids=ids + result.dropped_chunk_ids, shown_chunk_ids=ids)
-        return QueryResponse(
-            request_id=request_id,
-            retrieval=RetrievalOut(
-                retriever=rt.retriever_name, chunks=chunks, duplicates_collapsed=result.collapsed
-            ),
+
+        def finish(final: GroundedAnswer | None, ttft_ms: float | None = None) -> QueryResponse:
+            extra: dict[str, Any] = {}
+            if final is not None:
+                extra = {
+                    "refused": final.refused,
+                    "refusal_reason": final.refusal_reason,
+                    "prompt_sha": final.prompt_sha,
+                    "model": final.model,
+                    "generator_called": final.request_key is not None,
+                    "cited_chunk_ids": [
+                        final.passages[n - 1].chunk_id for n in final.cited_indexes
+                    ],
+                    "streamed": streaming,
+                    "ttft_ms": None if ttft_ms is None else round(ttft_ms, 1),
+                }
+            done(
+                "ok" if final is None or not final.refused else f"refused:{final.refusal_reason}",
+                chunk_ids=ids + result.dropped_chunk_ids,
+                shown_chunk_ids=ids,
+                extra=extra,
+            )
+            return _response(rt, request_id, result.collapsed, chunks, final, ttft_ms)
+
+        if not streaming or events is None or first is None:
+            return finish(answered)
+
+        def stream_events() -> Iterator[bytes]:
+            ttft: float | None = None
+            try:
+                meta = RetrievalOut(
+                    retriever=rt.retriever_name,
+                    chunks=chunks,
+                    duplicates_collapsed=result.collapsed,
+                )
+                yield _sse("meta", {"request_id": request_id, "retrieval": meta.model_dump()})
+                item: tuple[str, str | GroundedAnswer] = first
+                final: GroundedAnswer | None = None
+                while True:
+                    kind, payload = item
+                    if kind == "token":
+                        if ttft is None:
+                            ttft = (time.perf_counter() - started) * 1000
+                        yield _sse("token", {"text": payload})
+                    else:
+                        final = payload if isinstance(payload, GroundedAnswer) else None
+                        break
+                    item = next(events)
+                if final is None:
+                    raise RuntimeError("the stream ended without a final answer")
+                yield _sse("done", finish(final, ttft).model_dump())
+            except GeneratorExit:  # the client went away mid-answer
+                done("client_closed", chunk_ids=ids, shown_chunk_ids=ids)
+                raise
+            except Exception as exc:  # a failure after the first byte: say so in-band
+                log.error("stream failed: %s", type(exc).__name__)
+                done("error:stream", chunk_ids=ids, shown_chunk_ids=ids)
+                yield _sse("error", {"error": "generation_unavailable", "request_id": request_id})
+            finally:
+                rt.slots.release()
+
+        return StreamingResponse(
+            stream_events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
     return app
+
+
+def _sse(event: str, data: dict[str, Any]) -> bytes:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
+
+
+def _chunks_out(chunks: list[Any]) -> list[ChunkOut]:
+    return [
+        ChunkOut(
+            n=i,
+            chunk_id=c.chunk_id,
+            doc_id=c.doc_id,
+            uri=c.uri,
+            title=c.title,
+            locator=c.locator,
+            version=c.version,
+            is_current=c.is_current,
+            score=round(c.score, 6),
+            text=c.text,
+        )
+        for i, c in enumerate(chunks, start=1)
+    ]
+
+
+def _response(
+    rt: Runtime,
+    request_id: str,
+    collapsed: int,
+    chunks: list[ChunkOut],
+    answered: GroundedAnswer | None,
+    ttft_ms: float | None = None,
+) -> QueryResponse:
+    response = QueryResponse(
+        request_id=request_id,
+        retrieval=RetrievalOut(
+            retriever=rt.retriever_name, chunks=chunks, duplicates_collapsed=collapsed
+        ),
+    )
+    if answered is None:
+        return response
+    passages = answered.passages
+    response.answer = answered.text
+    response.refused = answered.refused
+    response.refusal_reason = answered.refusal_reason
+    response.citations = [
+        CitationOut(
+            n=n,
+            doc_id=passages[n - 1].doc_id,
+            uri=passages[n - 1].uri,
+            title=passages[n - 1].title,
+            locator=passages[n - 1].locator,
+            version=passages[n - 1].version,
+            is_current=passages[n - 1].is_current,
+        )
+        for n in answered.cited_indexes
+    ]
+    if answered.response is not None:
+        response.usage = UsageOut(
+            input_tokens=answered.response.input_tokens or 0,
+            output_tokens=answered.response.output_tokens or 0,
+            time_to_first_token_ms=None if ttft_ms is None else round(ttft_ms, 1),
+        )
+    response.versions = VersionsOut(
+        prompt=answered.prompt,
+        prompt_sha=answered.prompt_sha,
+        model=answered.model,
+        retriever=rt.retriever_name,
+        embedder=rt.embedder_model,
+    )
+    return response
 
 
 def _mount_dev_issuer(app: FastAPI, runtime: Runtime) -> None:
