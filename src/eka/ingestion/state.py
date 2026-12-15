@@ -197,6 +197,21 @@ class StateDb:
         )
         return [(r["doc_id"], int(r["simhash"], 16)) for r in rows]
 
+    def chunk_payload(self, chunk_id: str) -> dict[str, Any] | None:
+        """The stored payload of one chunk of an active document, with its currency as it is now.
+        Used when a vector store returns ids and filter fields only (ADR-023)."""
+        row = self._conn.execute(
+            "SELECT p.payload_json AS payload, d.is_current AS is_current "
+            "FROM chunk_payloads p JOIN documents d ON d.doc_id = p.doc_id "
+            "WHERE p.chunk_id = ? AND d.status = 'active'",
+            (chunk_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        payload: dict[str, Any] = json.loads(row["payload"])
+        payload["is_current"] = bool(row["is_current"])
+        return payload
+
     def title_and_uri(self, doc_id: str) -> tuple[str, str] | None:
         row = self._conn.execute(
             "SELECT title, uri FROM documents WHERE doc_id = ?", (doc_id,)

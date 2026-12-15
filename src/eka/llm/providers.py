@@ -25,6 +25,15 @@ StreamTransport = Callable[
     [str, dict[str, str], bytes, float], tuple[int, dict[str, str], Iterator[bytes]]
 ]
 MAX_ATTEMPTS = 3
+#: Sent on every call. urllib's default agent is refused by Cloudflare (403, "error code: 1010"),
+#: which fronts Groq's API.
+USER_AGENT = "enterprise-knowledge-assistant/0.1"
+
+
+def _request(url: str, headers: dict[str, str], body: bytes) -> urllib.request.Request:
+    return urllib.request.Request(  # noqa: S310  callers check for https first
+        url, data=body, headers={"User-Agent": USER_AGENT, **headers}, method="POST"
+    )
 
 
 def urllib_transport(
@@ -32,7 +41,7 @@ def urllib_transport(
 ) -> tuple[int, dict[str, str], bytes]:
     if not url.startswith("https://"):
         raise LLMError("only https endpoints are allowed")
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")  # noqa: S310
+    req = _request(url, headers, body)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
             return resp.status, dict(resp.headers.items()), resp.read()
@@ -47,7 +56,7 @@ def urllib_stream_transport(
 ) -> tuple[int, dict[str, str], Iterator[bytes]]:
     if not url.startswith("https://"):
         raise LLMError("only https endpoints are allowed")
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")  # noqa: S310
+    req = _request(url, headers, body)
     try:
         resp = urllib.request.urlopen(req, timeout=timeout)  # noqa: S310
     except urllib.error.HTTPError as exc:

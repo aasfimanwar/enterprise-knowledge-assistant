@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     profiles_dir: Path = PROFILES_DIR
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
+    pinecone_api_key: SecretStr | None = None
     # Authentication (ADR-022). The API only accepts tokens from this issuer.
     oidc_issuer: str | None = None
     oidc_audience: str = "eka-api"

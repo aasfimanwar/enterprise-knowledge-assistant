@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import urllib.error
+import urllib.request
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
@@ -17,7 +20,13 @@ from eka.llm.base import (
 )
 from eka.llm.budget import BudgetedClient, RequestBudget
 from eka.llm.config import LLMConfig, ModelRole, load_llm_config
-from eka.llm.providers import FakeClient, GeminiClient, GroqClient
+from eka.llm.providers import (
+    FakeClient,
+    GeminiClient,
+    GroqClient,
+    urllib_stream_transport,
+    urllib_transport,
+)
 from eka.llm.record_replay import RecordReplayClient
 
 
@@ -202,3 +211,22 @@ def test_committed_llm_config_loads_and_separates_the_judge() -> None:
     cfg = load_llm_config()
     assert cfg.generator.family != cfg.judge.family
     assert cfg.generator.temperature == 0.0 and cfg.judge.temperature == 0.0
+
+
+@pytest.mark.parametrize("transport", [urllib_transport, urllib_stream_transport])
+def test_live_transports_identify_themselves(
+    transport: Callable[..., object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Groq sits behind Cloudflare, which answers urllib's default agent with 403 "1010"."""
+    sent: list[urllib.request.Request] = []
+
+    def fake_urlopen(req: urllib.request.Request, timeout: float) -> object:
+        sent.append(req)
+        raise urllib.error.URLError("stop here")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(LLMError):
+        transport("https://example.test", {"Content-Type": "application/json"}, b"{}", 1.0)
+    agent = sent[0].get_header("User-agent")
+    assert agent is not None
+    assert agent.startswith("enterprise-knowledge-assistant/")

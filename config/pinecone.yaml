@@ -1,0 +1,12 @@
+# Pinecone adapter settings (ADR-023). No secrets here: the key is EKA_PINECONE_API_KEY.
+# The API version is pinned. 2026-07 and later changed index creation to a schema-based form;
+# 2026-04 keeps the dimension/metric vector index this adapter expects.
+api_version: "2026-04"
+control_url: https://api.pinecone.io
+# Create these by hand in the console: serverless, dense, cosine. The code never creates an index.
+indexes:
+  lite: eka-lite # dimension 384
+  full: eka-full # dimension 768
+# Local daily counter (UTC day), a guard against runaway loops. Pinecone's own free-tier limits
+# are shown in the console; re-check them at signup (ADR-001).
+requests_per_day: 2000

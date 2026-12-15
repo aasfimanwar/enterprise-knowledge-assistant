@@ -21,6 +21,7 @@ from eka.principals import load_directory, principals_for
 from eka.retrieval.factory import DEFAULT_RETRIEVER, RETRIEVER_CHOICES, build_retriever
 from eka.sysinfo import peak_memory_mib
 from eka.vectorstore.base import IndexSpec
+from eka.vectorstore.cli import add_pinecone_parser, cmd_pinecone
 from eka.vectorstore.qdrant_local import QdrantLocalStore
 
 PROFILE_CHOICES = ("lite", "full", "hashing")
@@ -105,6 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common(stat)
 
     add_eval_parser(sub, _add_common)
+    add_pinecone_parser(sub, _add_common)
     return parser
 
 
@@ -294,6 +296,7 @@ def main(argv: list[str] | None = None) -> int:
         "query": cmd_query,
         "status": cmd_status,
         "eval": cmd_eval,
+        "pinecone": cmd_pinecone,
     }
     return handlers[args.command](args)
 

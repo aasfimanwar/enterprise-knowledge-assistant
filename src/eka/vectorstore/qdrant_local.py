@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from qdrant_client import QdrantClient, models
@@ -137,6 +137,21 @@ class QdrantLocalStore:
             )
             for p in result.points
         ]
+
+    def records(self, batch: int = 256) -> Iterator[VectorRecord]:
+        """Every stored vector with its payload, for copying into another store."""
+        if not self._client.collection_exists(COLLECTION):
+            return
+        offset = None
+        while True:
+            points, offset = self._client.scroll(
+                COLLECTION, limit=batch, offset=offset, with_payload=True, with_vectors=True
+            )
+            for p in points:
+                payload = p.payload or {}
+                yield VectorRecord(id=str(payload["chunk_id"]), vector=p.vector, payload=payload)
+            if offset is None:
+                return
 
     def count(self) -> int:
         if not self._client.collection_exists(COLLECTION):

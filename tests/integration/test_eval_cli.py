@@ -33,9 +33,12 @@ def test_gate_passes_with_no_leaks_and_says_when_no_thresholds_exist(
     data_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     missing = tmp_path / "no-thresholds.json"
+    # The committed refusal threshold belongs to the real embedder, not the stand-in used here.
+    no_refusal = tmp_path / "no-refusal-threshold.json"
     code = main(
-        ["eval", "gate", *base(data_dir, tmp_path), "--thresholds", str(missing), "--limit", "30"]
-    )
+        ["eval", "gate", *base(data_dir, tmp_path), "--thresholds", str(missing),
+         "--refusal-threshold", str(no_refusal), "--limit", "30"]
+    )  # fmt: skip
     out = capsys.readouterr().out
     assert code == 0
     assert "no thresholds committed yet" in out

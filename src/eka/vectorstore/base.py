@@ -9,6 +9,10 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict
 
 
+class VectorStoreError(Exception):
+    """The store could not do what was asked. Callers fail closed: no partial results."""
+
+
 class EmbedderMismatchError(Exception):
     """The index was built with a different embedder than the one now querying or writing it."""
 

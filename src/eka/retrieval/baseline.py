@@ -65,6 +65,9 @@ class RetrievalResult:
     #: anything else means the store's filter lagged or is wrong.
     acl_dropped: int = 0
     dropped_chunk_ids: list[str] = field(default_factory=list)
+    #: Hits with no matching chunk in SQLite, or no longer matching the request there. A hosted
+    #: store is eventually consistent, so these are skipped, not treated as access failures.
+    stale_dropped: int = 0
     #: Wall time per stage in milliseconds (for example embed, vector_search, rerank).
     timings_ms: dict[str, float] = field(default_factory=dict)
     #: Identical chunks removed after access filtering (hybrid retrievers only).
@@ -126,13 +129,26 @@ class DenseRetriever:
         for hit in hits:
             if len(result.chunks) >= top_k:
                 break
-            sot_acl = self.state.acl_for(hit.payload["doc_id"])
+            payload = hit.payload
+            if "text" not in payload:
+                # Ids and filter fields only: everything else, including which document this
+                # chunk belongs to, comes from our own database and never from the store.
+                stored = self.state.chunk_payload(hit.id)
+                if (
+                    stored is None
+                    or (current_only and not stored["is_current"])
+                    or (departments and stored["department"] not in departments)
+                ):
+                    result.stale_dropped += 1
+                    continue
+                payload = stored
+            sot_acl = self.state.acl_for(payload["doc_id"])
             if sot_acl is None or not acl_allows(sot_acl, principals):
                 log.error("ACL re-check rejected chunk %s from the store result", hit.id)
                 result.acl_dropped += 1
                 result.dropped_chunk_ids.append(hit.id)
                 continue
-            result.chunks.append(chunk_from_payload(hit.id, hit.score, hit.payload))
+            result.chunks.append(chunk_from_payload(hit.id, hit.score, payload))
         t2 = time.perf_counter()
         result.timings_ms = {
             "embed": (t1 - t0) * 1000,
