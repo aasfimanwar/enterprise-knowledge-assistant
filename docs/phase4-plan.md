@@ -1,6 +1,6 @@
 # Phase 4 plan: query service, OIDC auth, ACL at query time, Pinecone adapter
 
-Status: ADR-021 to 024 approved 2026-12-05; steps 4a, 4b and 4c done; 4d (Pinecone adapter) is next, then 4e (compose and CI). Decisions are ADR-021 (API shape), ADR-022 (auth), ADR-023 (Pinecone
+Status: ADR-021 to 024 approved 2026-12-05; steps 4a, 4b and 4c done; 4d is built and tested offline (its manual parity run is still to do); 4e (compose and CI) is next. Decisions are ADR-021 (API shape), ADR-022 (auth), ADR-023 (Pinecone
 adapter and filter schema) and ADR-024 (grounded generation, refusal, conflicts). Build order and acceptance tests
 below are the contract for each step.
 
@@ -17,7 +17,7 @@ same interface the local store already uses.
 | 4a | Token verifier and dev issuer (ADR-022) | **Done.** 66 auth tests pass, including every hostile-token case below; `whoami` arrives with 4b |
 | 4b | API skeleton with `healthz`, `readyz`, `whoami`, and `query` returning retrieval only (ADR-021) | **Done.** 52 API and security tests pass, including a leak sweep of every user against the restricted questions through the HTTP endpoint |
 | 4c | Grounded generator, evidence-based refusal, conflict handling, streaming (ADR-024) | **Done.** Generator, refusal threshold calibration, conflict metrics, API answer path and streaming. Live numbers need your LITE run and recorded model calls |
-| 4d | Pinecone adapter and hydration from SQLite (ADR-023) | Fake-transport tests pass; the manual parity checklist is documented and ready to run |
+| 4d | Pinecone adapter and hydration from SQLite (ADR-023) | **Built.** Fake-transport tests pass; checklist in `docs/pinecone-parity.md`; live run pending |
 | 4e | `api` service in compose (`core` profile), CI smoke, docs | `/healthz` answers, an unauthenticated query is 401, memory under 1 GiB |
 
 ## Acceptance tests (written before the code they test)

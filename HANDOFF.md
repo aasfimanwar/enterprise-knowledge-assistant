@@ -47,7 +47,7 @@ down. Read `README.md` (phase table), `DECISIONS.md` (ADR-001 to 024), `docs/arc
 | 1 Synthetic corpus, ingestion, local index | Done |
 | 2 Evaluation harness | Code done. **Open (needs the owner):** record generation, label 30 cases, grading pass, judge calibration |
 | 3 Hybrid retrieval | Done. Default retriever `hybrid` (no reranker), floors committed |
-| 4 API, auth, ACL, Pinecone | 4a auth, 4b query API, 4c generation and streaming: done and verified (457 tests pass in the verify container, last commit `c5828b6`). **4d Pinecone adapter and 4e compose/CI/docs remain** |
+| 4 API, auth, ACL, Pinecone | 4a auth, 4b query API, 4c generation and streaming: done and verified (457 tests pass in the verify container, last commit `c5828b6`). 4d Pinecone adapter built and tested offline, manual parity run pending (`docs/pinecone-parity.md`). **4e compose/CI/docs remain** |
 | 5 to 10 | Not started (semantic cache; connectors; observability and audit; security; delivery; documentation) |
 
 Key numbers (LITE, golden v2, dev split of 157 cases, all in `RESULTS.md`): hybrid recall@5 0.967,
@@ -61,8 +61,8 @@ before the model**, so the model's own refusal matters and is not yet measured.
 
 1. **Model ids.** The first live smoke run failed: Gemini returned 404 for `gemini-2.5-flash` ("no
    longer available to new users", suggesting `gemini-3.5-flash-lite`). `config/llm.yaml` now uses
-   that id. The Groq id (`llama-3.3-70b-versatile`) is untested; if it 404s, take a current id from
-   the Groq console. Daily limits in the file are placeholders: set them below what the consoles show.
+   that id. The judge is now `openai/gpt-oss-120b` (the old Groq Llama id was shut down on
+   2026-08-16) and is untested; check the Groq console if it fails. Daily limits in the file are placeholders: set them below what the consoles show.
 2. **Keys.** The owner has created Gemini and Groq keys. They go in a git-ignored `.env` as
    `EKA_GEMINI_API_KEY` and `EKA_GROQ_API_KEY` (Docker passes them through). If the container does not
    see them, set them in the PowerShell session instead.
@@ -74,11 +74,8 @@ before the model**, so the model's own refusal matters and is not yet measured.
    output; do not open the key file), then `eka eval calibration-report`, then `eka eval grading-sheet`,
    grade, and run the report again with `--run` and `--grades`. Until then every generation result must
    say the judge is not calibrated. ADR-018 still needs the owner's decision.
-5. **4d Pinecone adapter (ADR-023).** REST data plane with an injectable transport, no SDK; metadata
-   is filter-only (`acl_principals` list, `is_current`, `department`, `doc_id`); text is hydrated from
-   SQLite `chunk_payloads`; filters use `$in` only, never `$ne` or `$nin`; quota guards; fail closed;
-   a manual parity run replays the leak sweep against Pinecone. Re-verify the REST shapes and current
-   API version against Pinecone's docs when building. No account is needed until the parity run.
+5. **Pinecone parity run (manual).** Follow `docs/pinecone-parity.md` and record the result in
+   `RESULTS.md`. The adapter is built against API version `2026-04`; see ADR-023 "As built".
 6. **4e.** Add an `api` service (profile `core`) built with `--extra ml`, memory under 1 GiB; CI smoke
    (`/healthz` answers, unauthenticated query is 401); document the run order (ingest first, because
    Qdrant's local store takes a file lock); exercise the client-disconnect path for real.
@@ -101,7 +98,7 @@ before the model**, so the model's own refusal matters and is not yet measured.
 ## Layout
 
 `src/eka/`: `ingestion/` (parsers, chunking, pipeline, SQLite state and FTS5), `retrieval/` (dense,
-BM25, hybrid, rerank, factory), `vectorstore/` (interface, Qdrant local), `embedding/`, `generation/`
+BM25, hybrid, rerank, factory), `vectorstore/` (interface, Qdrant local, Pinecone, parity), `embedding/`, `generation/`
 (baseline, grounded, prompts, threshold), `llm/` (clients, record/replay, budget, factory), `auth/`
 (verifier, JWKS, dev issuer), `api/`, `evals/` (golden, metrics, runner, generation, judge, refusal,
 calibration, failures, CLI). `evals/` holds the golden sets, paraphrases, thresholds, cassettes.

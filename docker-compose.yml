@@ -66,6 +66,8 @@ services:
       # shell or .env only when set; otherwise the container does not see them at all.
       - EKA_GEMINI_API_KEY
       - EKA_GROQ_API_KEY
+      # Only needed for `eka pinecone`.
+      - EKA_PINECONE_API_KEY
     volumes:
       - ./corpus:/work/corpus
       - ./data:/work/data

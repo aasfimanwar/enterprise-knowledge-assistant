@@ -617,6 +617,18 @@ tier limits are re-checked at signup, as ADR-001 says.
 Defend it: the vector store only ever sees access lists and ids, and the filter can only widen
 what a caller sees by naming a principal they hold.
 
+**As built (2026-12-15).**
+- API version `2026-04`. From `2026-07` REST index creation is schema-based; `2026-04` keeps the
+  dimension/metric vector index this decision assumes.
+- The adapter does not create indexes. `ensure_index` checks dimension, metric and readiness of the
+  one made in the console; the embedder's name is recorded locally, since Pinecone does not hold it.
+- Pinecone is filled by copying the local vectors (`eka pinecone push`), not by ingesting into it.
+  The pipeline's change detection lives in SQLite, so a second target sharing that state would skip
+  unchanged documents. Ingesting straight to Pinecone would need its own state database.
+- When hydrating, the document id used for the access re-check comes from SQLite too. A hit with no
+  local chunk, or no longer current there, is skipped and counted as stale.
+- The API still uses the local store. Selecting Pinecone in the service is not built.
+
 ---
 
 ## ADR-024: Grounded generation, evidence-based refusal and conflict handling
