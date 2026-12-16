@@ -125,6 +125,14 @@ def add_eval_parser(sub: Any, add_common: Any) -> None:
     cr0.add_argument("--out", type=Path, default=THRESHOLD_PATH)
     cr0.add_argument("--target", type=float, default=refusal.DEFAULT_TARGET)
 
+    cc = esub.add_parser(
+        "calibrate-cache", help="choose the similarity at which a cached answer may be reused"
+    )
+    cc.add_argument("--profile", default="lite")
+    cc.add_argument("--data-dir", type=Path, default=Path("data"))
+    cc.add_argument("--golden", type=Path, default=Path("evals/golden_v2.jsonl"))
+    cc.add_argument("--out", type=Path, default=Path("evals/cache_threshold.json"))
+
     ge = esub.add_parser("results-entry", help="print (or append) a RESULTS.md entry for a run")
     ge.add_argument("run", type=Path)
     ge.add_argument("--append", action="store_true")
@@ -239,6 +247,27 @@ def cmd_eval(args: argparse.Namespace) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(calibrated.model_dump_json(indent=1) + "\n", encoding="utf-8")
         _print_refusal(calibrated)
+        print(f"wrote {args.out}")
+        return 0
+
+    if sub == "calibrate-cache":
+        from eka.cache.calibrate import calibrate
+        from eka.cli import make_embedder
+
+        embedder = make_embedder(args.profile, args.data_dir)
+        try:
+            version = gold.golden_version(args.golden)
+            found = calibrate(gold.load_golden(args.golden), embedder, version)
+        except ValueError as exc:
+            print(f"cannot calibrate: {exc}", file=sys.stderr)
+            return 2
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(found.model_dump_json(indent=1) + "\n", encoding="utf-8")
+        print(
+            f"threshold {found.threshold:.4f} (highest wrong-pair score {found.max_negative:.4f})"
+        )
+        print(f"  paraphrases that would hit: {found.paraphrase_hits} of {found.paraphrase_pairs}")
+        print(f"  different-question pairs checked: {found.negative_pairs}, false hits: 0")
         print(f"wrote {args.out}")
         return 0
 

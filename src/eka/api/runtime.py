@@ -18,6 +18,7 @@ from eka.auth.dev_issuer import DevIssuer
 from eka.auth.jwks import AuthUnavailableError
 from eka.auth.setup import AuthConfigError, build_auth
 from eka.auth.verifier import TokenVerifier
+from eka.cache.semantic import SemanticCache, build_cache
 from eka.config import ModelProfile, Settings, load_profile
 from eka.generation.grounded import GroundedAnswerer
 from eka.generation.threshold import ThresholdError, load_threshold
@@ -39,6 +40,9 @@ class Runtime:
     limiter: RateLimiter
     max_concurrent: int
     answerer: GroundedAnswerer | None = None
+    cache: SemanticCache | None = None
+    #: The source of truth for document versions and access lists (used by the cache).
+    state: Any | None = None
     generation_mode: str = "off"
     embedder_model: str = ""
     problems: list[str] = field(default_factory=list)
@@ -98,6 +102,12 @@ def build_runtime(settings: Settings) -> Runtime:
     if settings.generation_mode != "off":
         answerer = _build_answerer(settings, embedder, problems)
 
+    cache: SemanticCache | None = None
+    state: Any | None = None
+    if settings.cache != "off" and answerer is not None and embedder is not None:
+        state = retriever_state(retriever)
+        cache = build_cache(settings, embedder)
+
     for problem in problems:
         log.error("not ready: %s", problem)
     return Runtime(
@@ -109,11 +119,18 @@ def build_runtime(settings: Settings) -> Runtime:
         limiter=RateLimiter(settings.rate_limit_per_min, settings.rate_burst),
         max_concurrent=settings.max_concurrent_queries,
         answerer=answerer,
+        cache=cache,
+        state=state,
         generation_mode=settings.generation_mode,
         embedder_model=embedder.model_name if embedder is not None else "",
         problems=problems,
         closers=closers,
     )
+
+
+def retriever_state(retriever: Any) -> Any:
+    """The state database behind a retriever (hybrid retrievers wrap the dense one)."""
+    return getattr(retriever, "dense", retriever).state
 
 
 def _build_retriever(

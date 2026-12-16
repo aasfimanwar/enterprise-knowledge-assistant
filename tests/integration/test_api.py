@@ -431,10 +431,12 @@ def test_start_up_in_dev_issuer_mode_mounts_the_issuer_and_flags_only_the_missin
 
 # ---- generation (step 4c) ---------------------------------------------------------------------
 
+from eka.cache.semantic import MemoryBackend, SemanticCache  # noqa: E402
 from eka.generation.grounded import GroundedAnswerer, load_prompt  # noqa: E402
 from eka.llm.base import BudgetExceededError, LLMError, RateLimitedError, ReplayMissError  # noqa: E402
 from eka.llm.config import ModelRole  # noqa: E402
 from eka.llm.providers import FakeClient  # noqa: E402
+from eka.principals import principals_for  # noqa: E402
 
 ROLE = ModelRole(provider="fake", family="google", model="gen-1")
 
@@ -771,3 +773,86 @@ def test_streaming_cannot_be_used_to_get_around_access_control(
         assert "executive-compensation-bands" not in everything, user
     alice = parse_sse(stream_query(http, bearer(runtime, "alice"), SALARY).text)
     assert RESTRICTED in [c["uri"] for c in alice[0][1]["retrieval"]["chunks"]]
+
+
+# ---- semantic cache (ADR-025) ---------------------------------------------------------------
+
+
+def cached_runtime(stack: Stack, directory: Any) -> tuple[Runtime, FakeClient, MemoryBackend]:
+    client = FakeClient(lambda r: "Twenty nine days [1, 2].")
+    backend = MemoryBackend()
+    runtime = make_runtime(
+        stack,
+        directory,
+        answerer=GroundedAnswerer(client, ROLE),
+        generation_mode="live",
+        cache=SemanticCache(backend, stack.embedder, threshold=0.99),
+        state=stack.state,
+    )
+    return runtime, client, backend
+
+
+def test_a_repeated_question_is_answered_without_retrieval_or_a_model_call(
+    stack: Stack, directory: Any
+) -> None:
+    runtime, model, _backend = cached_runtime(stack, directory)
+    api = client_for(runtime)
+    first = ask(api, bearer(runtime, "bob")).json()
+    runtime.retriever = object()  # a hit must not touch it
+    again = ask(api, bearer(runtime, "bob"))
+    assert again.status_code == 200
+    second = again.json()
+    assert (first["cache"], second["cache"]) == ("miss", "exact")
+    assert second["answer"] == first["answer"]
+    assert second["citations"] == first["citations"]
+    assert [c["n"] for c in first["citations"]] == [1, 2]
+    assert second["request_id"] != first["request_id"]
+    assert model.calls == 1
+
+
+def test_people_with_different_access_never_share_an_entry(stack: Stack, directory: Any) -> None:
+    runtime, model, _backend = cached_runtime(stack, directory)
+    api = client_for(runtime)
+    users = sorted(directory.users)
+    for user in users:
+        ask(api, bearer(runtime, user))
+    distinct = {principals_for(directory.get(u)) for u in users}
+    assert model.calls == len(distinct) > 1
+
+
+def test_a_change_to_the_index_starts_a_new_scope(stack: Stack, directory: Any) -> None:
+    runtime, model, _backend = cached_runtime(stack, directory)
+    api = client_for(runtime)
+    ask(api, bearer(runtime, "bob"))
+    doc_id = sorted(stack.state.active_doc_ids())[0]
+    with stack.state.transaction() as conn:
+        conn.execute("UPDATE documents SET meta_hash = 'changed' WHERE doc_id = ?", (doc_id,))
+    assert ask(api, bearer(runtime, "bob")).json()["cache"] == "miss"
+    assert model.calls == 2
+
+
+def test_a_cached_answer_citing_an_unreadable_chunk_is_not_served(
+    stack: Stack, directory: Any
+) -> None:
+    """Defence in depth: even a wrongly filed entry goes through the access check again."""
+    runtime, model, backend = cached_runtime(stack, directory)
+    api = client_for(runtime)
+    ask(api, bearer(runtime, "bob"))
+    ((scope, rows),) = backend._data.items()
+    ((key, raw),) = rows.items()
+    row = json.loads(raw)
+    row["response"]["retrieval"]["chunks"][0]["chunk_id"] = "0" * 32
+    backend.put(scope, key, json.dumps(row), 60)
+    assert ask(api, bearer(runtime, "bob")).json()["cache"] == "miss"
+    assert model.calls == 2
+
+
+def test_a_cache_hit_streams_as_meta_then_done(stack: Stack, directory: Any) -> None:
+    runtime, _model, _backend = cached_runtime(stack, directory)
+    api = client_for(runtime)
+    ask(api, bearer(runtime, "bob"))
+    headers = {**bearer(runtime, "bob"), "Accept": "text/event-stream"}
+    response = ask(api, headers)
+    assert response.text.startswith("event: meta")
+    assert "event: done" in response.text
+    assert '"cache": "exact"' in response.text

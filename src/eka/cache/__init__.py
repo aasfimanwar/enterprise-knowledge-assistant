@@ -1,1 +1,1 @@
-"""Exact and semantic cache, ACL partitioning, invalidation (Phase 5)."""
+"""Semantic answer cache (ADR-025)."""

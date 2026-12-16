@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     rate_limit_per_min: int = 20
     rate_burst: int = 5
     max_concurrent_queries: int = 2
+    # Semantic cache (ADR-025). Used only when generation is on.
+    cache: Literal["off", "memory", "redis"] = "off"
+    cache_ttl_s: int = 3600
+    cache_max_entries: int = 200
+    cache_threshold_path: Path = Path("evals/cache_threshold.json")
     # Generation (ADR-024). "off" serves retrieval only; "replay" answers from recordings;
     # "record" and "live" call the model within the daily budget.
     generation_mode: Literal["off", "replay", "record", "live"] = "off"

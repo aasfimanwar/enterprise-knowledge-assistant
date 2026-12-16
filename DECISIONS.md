@@ -688,3 +688,33 @@ Phase 4: ADR-021 to ADR-024 (proposed).
 Phase 5: semantic-cache threshold and invalidation design.
 Phase 6: S3-compatible store replacing MinIO, SMB and SFTP images, Graph contract-test schemas.
 Phase 9: free demo host.
+
+
+## ADR-025: Semantic answer cache
+
+Status: built 2026-12-15, by the owner's instruction to batch phases. Not yet approved in the usual
+way; change it if you disagree.
+
+**Decision.** Cache whole answers in Redis, per caller, and reuse one only for the same question or
+a close rewording. Used only when generation is on (`EKA_CACHE=off|memory|redis`, default off).
+
+- **Scope.** An entry belongs to a scope: the hash of the caller's exact principals, the index
+  version, prompt, model, retriever, embedder, refusal threshold and `top_k`. People with different
+  access never share an entry. Any document, access-list or currency change alters the index version
+  (a hash over the `documents` table, read before retrieval), so older entries are never served.
+- **Hits.** Same question after lower-casing and trimming: always. A rewording: only if a calibrated
+  threshold exists for this embedder, the two questions contain the same numbers, acronyms and
+  capitalised names, and cosine similarity reaches the threshold. The anchor rule exists because
+  embeddings score "UK" and "US" questions as near twins.
+- **Calibration.** `eka eval calibrate-cache` puts the threshold 0.005 above the closest pair of
+  different-fact dev questions that share their anchors. The set has few such pairs, so zero false
+  hits is weak evidence; it is why exact matching is the default without a threshold file.
+- **Second check.** A hit is served only after every chunk behind it is looked up in SQLite and its
+  access list allows the caller. A failure of that check is a miss.
+- **What is kept.** Not refusals, not answers where the access re-check removed anything.
+  Entries expire (default 1 hour) and each scope holds at most 200.
+- **Failure.** A cache error is a miss. This never widens what a caller gets.
+- **Redis.** Plain hashes and Python-side comparison, so the image is `redis:7.4-alpine`, not Redis
+  Stack. No persistence; least-recently-used eviction at 256 MB.
+
+**Not done.** Caching retrieval results with no generation; cache metrics (Phase 7).

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -211,6 +212,16 @@ class StateDb:
         payload: dict[str, Any] = json.loads(row["payload"])
         payload["is_current"] = bool(row["is_current"])
         return payload
+
+    def index_version(self) -> str:
+        """Changes whenever any document, its access list or its currency changes."""
+        digest = hashlib.sha256()
+        for row in self._conn.execute(
+            "SELECT doc_id, content_hash, meta_hash, is_current, status FROM documents "
+            "ORDER BY doc_id"
+        ):
+            digest.update("|".join(str(v) for v in row).encode("utf-8") + b"\n")
+        return digest.hexdigest()[:16]
 
     def title_and_uri(self, doc_id: str) -> tuple[str, str] | None:
         row = self._conn.execute(

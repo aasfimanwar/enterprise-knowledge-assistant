@@ -74,6 +74,8 @@ class QueryResponse(BaseModel):
     citations: list[CitationOut] = []
     usage: UsageOut | None = None
     versions: VersionsOut | None = None
+    #: None when no cache is configured, else "miss", "exact" or "semantic".
+    cache: str | None = None
 
 
 class WhoAmI(BaseModel):

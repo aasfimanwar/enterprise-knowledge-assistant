@@ -1,6 +1,6 @@
 # Phase 4 plan: query service, OIDC auth, ACL at query time, Pinecone adapter
 
-Status: ADR-021 to 024 approved 2026-12-05; steps 4a, 4b and 4c done; 4d is built and tested offline (its manual parity run is still to do); 4e (compose and CI) is next. Decisions are ADR-021 (API shape), ADR-022 (auth), ADR-023 (Pinecone
+Status: ADR-021 to 024 approved 2026-12-05; steps 4a, 4b and 4c done; 4d is built and tested offline (its manual parity run is still to do); 4e (compose and CI) is built; its first CI run is pending. Decisions are ADR-021 (API shape), ADR-022 (auth), ADR-023 (Pinecone
 adapter and filter schema) and ADR-024 (grounded generation, refusal, conflicts). Build order and acceptance tests
 below are the contract for each step.
 

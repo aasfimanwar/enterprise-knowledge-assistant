@@ -5,6 +5,8 @@ from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
 
+import pytest
+
 from eka.generation.grounded import (
     PROMPT_PATH,
     REFUSAL_SENTINEL,
@@ -12,6 +14,7 @@ from eka.generation.grounded import (
     Prompt,
     format_passages,
     load_prompt,
+    read_citations,
     scrub_links,
     select_passages,
 )
@@ -267,3 +270,20 @@ def test_a_client_that_cannot_stream_fails_when_the_stream_is_opened() -> None:
 
     with _pytest.raises(LLMError, match="cannot stream"):
         GroundedAnswerer(Plain(), ROLE).answer_stream("q", passages(2), 0.9)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected", "invalid"),
+    [
+        ("Twenty nine days [1, 2].", [1, 2], []),
+        ("Twenty nine days [1,2, 9].", [1, 2], [9]),
+        ("Twenty nine days [2][1].", [1, 2], []),
+    ],
+)
+def test_grouped_citation_markers_are_read(
+    reply: str, expected: list[int], invalid: list[int]
+) -> None:
+    numbers, cleaned = read_citations(reply, passages=2)
+    assert sorted({n for n in numbers if n <= 2}) == expected
+    assert sorted({n for n in numbers if n > 2}) == invalid
+    assert "9" not in cleaned

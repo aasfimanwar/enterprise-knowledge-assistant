@@ -37,9 +37,11 @@ from eka.api.security import MAX_BODY_BYTES, BodyLimitMiddleware, bearer_token
 from eka.auth.dev_issuer import build_router
 from eka.auth.jwks import AuthUnavailableError
 from eka.auth.verifier import AuthError, Identity
+from eka.cache.semantic import scope_key
 from eka.config import Settings, load_profile
 from eka.generation.grounded import GroundedAnswer
 from eka.llm.base import BudgetExceededError, RateLimitedError
+from eka.principals import acl_allows
 
 log = logging.getLogger(__name__)
 
@@ -188,6 +190,33 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         if not allowed:
             done("rate_limited")
             raise ApiError(429, "rate_limited", {"Retry-After": str(max(1, math.ceil(wait)))})
+        # The index version is read before retrieval: if documents change while this request
+        # runs, its answer is filed under the old version and never served again.
+        scope: str | None = None
+        if rt.cache is not None and rt.answerer is not None and rt.state is not None:
+            with rt.lock:
+                scope = scope_key(
+                    principals=sorted(identity.principals),
+                    index=rt.state.index_version(),
+                    prompt=rt.answerer.prompt.sha,
+                    model=rt.answerer.role.model,
+                    retriever=rt.retriever_name,
+                    embedder=rt.embedder_model,
+                    threshold=rt.answerer.threshold,
+                    top_k=body.top_k,
+                )
+                hit = _from_cache(rt, scope, body.question, identity.principals, request_id)
+            if hit is not None:
+                ids = [c.chunk_id for c in hit.retrieval.chunks]
+                done("ok", chunk_ids=ids, shown_chunk_ids=ids, extra={"cache": hit.cache})
+                if "text/event-stream" not in request.headers.get("accept", ""):
+                    return hit
+                meta = {"request_id": request_id, "retrieval": hit.retrieval.model_dump()}
+                return StreamingResponse(
+                    iter([_sse("meta", meta), _sse("done", hit.model_dump())]),
+                    media_type="text/event-stream",
+                    headers={"Cache-Control": "no-store"},
+                )
         if not rt.slots.acquire(blocking=False):
             done("busy")
             raise ApiError(429, "busy", {"Retry-After": "1"})
@@ -261,7 +290,14 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
                 shown_chunk_ids=ids,
                 extra=extra,
             )
-            return _response(rt, request_id, result.collapsed, chunks, final, ttft_ms)
+            response = _response(rt, request_id, result.collapsed, chunks, final, ttft_ms)
+            if rt.cache is not None and scope is not None:
+                response.cache = "miss"
+                # Refusals and anything the access re-check touched are never kept.
+                if final is not None and not final.refused and not result.acl_dropped:
+                    with rt.lock:
+                        rt.cache.store(body.question, scope, response.model_dump(mode="json"))
+            return response
 
         if not streaming or events is None or first is None:
             return finish(answered)
@@ -307,6 +343,28 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         )
 
     return app
+
+
+def _from_cache(
+    rt: Runtime, scope: str, question: str, principals: frozenset[str], request_id: str
+) -> QueryResponse | None:
+    """A cached answer, only if the caller may still read every chunk it was built from."""
+    assert rt.cache is not None and rt.state is not None  # noqa: S101  checked by the caller
+    found = rt.cache.lookup(question, scope)
+    if found is None:
+        return None
+    payload, kind = found
+    response = QueryResponse.model_validate(payload)
+    for chunk in response.retrieval.chunks:
+        stored = rt.state.chunk_payload(chunk.chunk_id)
+        acl = rt.state.acl_for(stored["doc_id"]) if stored else None
+        if acl is None or not acl_allows(acl, principals):
+            log.error("cached answer refers to a chunk the caller may not read; ignoring it")
+            return None
+    response.request_id = request_id
+    response.cache = kind
+    response.usage = None  # no model call was made for this request
+    return response
 
 
 def _sse(event: str, data: dict[str, Any]) -> bytes:

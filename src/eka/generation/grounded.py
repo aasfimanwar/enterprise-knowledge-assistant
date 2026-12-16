@@ -19,7 +19,8 @@ REFUSAL_SENTINEL = "NOT_ENOUGH_EVIDENCE"
 MAX_PASSAGES = 5
 MAX_CONTEXT_WORDS = 1500
 
-_CITATION = re.compile(r"\[(\d{1,2})\]")
+# One marker may name several passages: "[1]" or "[1, 2, 5]".
+_CITATION = re.compile(r"\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]")
 _MD_LINK = re.compile(r"\[([^\]]*)\]\((https?://[^)\s]+)\)")
 _URL = re.compile(r"https?://[^\s<>)\]]+")
 
@@ -90,6 +91,25 @@ def scrub_links(answer: str, source_text: str) -> tuple[str, int]:
         return ""
 
     return _URL.sub(drop, answer).strip(), removed
+
+
+def read_citations(text: str, passages: int) -> tuple[list[int], str]:
+    """Every passage number the text cites, and the text with markers to missing passages removed
+    (a marker that points at nothing is worse than no marker)."""
+    numbers: list[int] = []
+
+    def keep(match: re.Match[str]) -> str:
+        found = [int(n) for n in match.group(1).split(",")]
+        numbers.extend(found)
+        valid = [n for n in found if 1 <= n <= passages]
+        if len(valid) == len(found):
+            return match.group(0)
+        return f"[{', '.join(map(str, valid))}]" if valid else ""
+
+    cleaned = _CITATION.sub(keep, text)
+    if cleaned != text:
+        cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+    return numbers, cleaned
 
 
 @dataclass
@@ -176,14 +196,9 @@ class GroundedAnswerer:
             return answer
         source_text = "\n".join(p.text for p in passages)
         text, removed = scrub_links(raw, source_text)
-        numbers = [int(m) for m in _CITATION.findall(text)]
+        numbers, text = read_citations(text, len(passages))
         valid = sorted({n for n in numbers if 1 <= n <= len(passages)})
         invalid = sorted({n for n in numbers if not 1 <= n <= len(passages)})
-        if invalid:  # a marker that points at nothing is worse than no marker
-            text = _CITATION.sub(
-                lambda m: m.group(0) if 1 <= int(m.group(1)) <= len(passages) else "", text
-            )
-            text = re.sub(r"[ \t]{2,}", " ", text).strip()
         return GroundedAnswer(
             text=text,
             refused=False,

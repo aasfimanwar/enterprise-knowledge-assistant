@@ -68,3 +68,13 @@ Windows laptop setup and the 8 GB memory rules: [docs/windows-setup.md](docs/win
 ## Licence
 
 MIT. Uses only public and synthetic data.
+
+## Run the API
+
+    docker compose --profile tools run --rm cli ingest --profile lite --corpus corpus/synthetic
+    $env:EKA_DEV_ISSUER = "1"      # local development only; no real sign-in
+    docker compose --profile core up -d --build --wait
+    curl http://127.0.0.1:8000/readyz
+
+Stop the API before running `ingest` again. The `cli` and `core` profiles share `./data` and should
+not run together.

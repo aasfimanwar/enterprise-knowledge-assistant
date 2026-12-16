@@ -10,16 +10,33 @@ name: eka
 services:
   api:
     profiles: ["core"]
+    # Serves the index built with `eka ingest` (run the cli service first). Sign-in is off until you
+    # set EKA_OIDC_ISSUER, or EKA_DEV_ISSUER=1 for local development only.
     build:
       context: .
+      args:
+        EXTRAS: "--extra ml"
     image: eka-api:dev
     environment:
       EKA_PROFILE: ${EKA_PROFILE:-lite}
       EKA_LOG_LEVEL: ${EKA_LOG_LEVEL:-INFO}
       EKA_REDIS_URL: redis://redis:6379/0
+      EKA_DATA_DIR: /app/data
+      EKA_DEV_ISSUER: ${EKA_DEV_ISSUER:-0}
+      EKA_OIDC_ISSUER: ${EKA_OIDC_ISSUER:-}
+      EKA_OIDC_AUDIENCE: ${EKA_OIDC_AUDIENCE:-eka-api}
+      EKA_GENERATION_MODE: ${EKA_GENERATION_MODE:-off}
+      EKA_CACHE: ${EKA_CACHE:-redis}
+      # Passed through only when set, and only needed with EKA_GENERATION_MODE=live.
+      EKA_GEMINI_API_KEY: ${EKA_GEMINI_API_KEY:-}
+    volumes:
+      - ./data:/app/data
+      - ./corpus:/app/corpus:ro
+      - ./evals:/app/evals
+      - ./config:/app/config:ro
     ports:
       - "127.0.0.1:8000:8000"
-    mem_limit: 1536m
+    mem_limit: 1024m
     depends_on:
       redis:
         condition: service_healthy
@@ -36,14 +53,13 @@ services:
 
   redis:
     profiles: ["core"]
-    # Redis Stack Server (search + vector modules) for the Phase 5 semantic cache.
-    # Unpinned for now; pin to a digest in Phase 5 once the exact version is validated.
-    image: redis/redis-stack-server:latest
+    # The semantic cache (ADR-025) needs plain Redis only. It is a cache: no persistence, and the
+    # least recently used entries go first. Pin to a digest once you have chosen the version.
+    image: redis:7.4-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
     ports:
       - "127.0.0.1:6379:6379"
-    mem_limit: 512m
-    volumes:
-      - redis-data:/data
+    mem_limit: 384m
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -97,6 +113,3 @@ services:
         && pytest -q -o cache_dir=/tmp/pytest-cache
         && eka doctor --data-dir /tmp/eka-data && eka corpus verify
     mem_limit: 2048m
-
-volumes:
-  redis-data:

@@ -47,8 +47,9 @@ down. Read `README.md` (phase table), `DECISIONS.md` (ADR-001 to 024), `docs/arc
 | 1 Synthetic corpus, ingestion, local index | Done |
 | 2 Evaluation harness | Code done. **Open (needs the owner):** record generation, label 30 cases, grading pass, judge calibration |
 | 3 Hybrid retrieval | Done. Default retriever `hybrid` (no reranker), floors committed |
-| 4 API, auth, ACL, Pinecone | 4a auth, 4b query API, 4c generation and streaming: done and verified (457 tests pass in the verify container, last commit `c5828b6`). 4d Pinecone adapter built and tested offline, manual parity run pending (`docs/pinecone-parity.md`). **4e compose/CI/docs remain** |
-| 5 to 10 | Not started (semantic cache; connectors; observability and audit; security; delivery; documentation) |
+| 4 API, auth, ACL, Pinecone | 4a auth, 4b query API, 4c generation and streaming: done and verified (457 tests pass in the verify container, last commit `c5828b6`). 4d Pinecone adapter built and tested offline, manual parity run pending (`docs/pinecone-parity.md`). 4e `api` + Redis in compose and the CI smoke built (first CI run pending). |
+| 5 Semantic cache | Built, ADR-025. **Open:** run `eka eval calibrate-cache --profile lite` and commit `evals/cache_threshold.json` |
+| 6 to 10 | Not started (connectors; observability and audit; security; delivery; documentation) |
 
 Key numbers (LITE, golden v2, dev split of 157 cases, all in `RESULTS.md`): hybrid recall@5 0.967,
 MRR@10 0.932, nDCG@10 0.874, recall@1 0.898, zero access leaks across 78 deny-sweep queries,
