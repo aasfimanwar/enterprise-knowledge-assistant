@@ -1,0 +1,14 @@
+# Who in SharePoint is who in the assistant. Written by `eka connectors graph-mock
+# --print-principal-map` for the test server; for a real tenant list your Entra group
+# object ids (or site group login names) here instead.
+principals:
+  "spo-grid-all-users/mock-tenant": "*"
+  "1cd34f4a-1484-5d40-86cc-13904c22f211": "group:all-staff"
+  "c2c7dc78-80f3-5283-84be-91445c8d9bee": "group:contractors"
+  "6a74ce85-dfcb-5d5a-ad78-88079e596a4d": "group:executives"
+  "65f6bf06-cd11-5b9f-8e5b-49bc76a45b6f": "group:finance"
+  "148fc5e7-dfd7-501a-bc60-c345d08ca9e7": "group:hr"
+  "7693ad48-bc73-5bf5-99b8-d84ba3353939": "group:hr-managers"
+  "683cb5dc-5283-5e0e-8a02-5809b8b8dc1c": "group:it-security"
+  "a4fc35f9-e1fc-53ad-83a4-f5183f2ec162": "group:legal"
+  "740e72f1-37d9-55b5-986c-608dfba07261": "group:operations"

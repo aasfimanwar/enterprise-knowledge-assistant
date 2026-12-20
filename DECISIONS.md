@@ -1,8 +1,8 @@
 # Decisions (ADRs)
 
 Status values: **Accepted** (decided by Aasfi), **Proposed** (needs approval at a phase gate),
-**Needs decision** (deviates from the original brief, so it is asked first). Phase 6 will add the
-replacement-choice record for ADR-009.
+**Needs decision** (deviates from the original brief, so it is asked first). ADR-026 records the
+replacement choice for ADR-009.
 Each ADR ends with a one-line "Defend it" for interviews.
 
 ---
@@ -717,4 +717,70 @@ a close rewording. Used only when generation is on (`EKA_CACHE=off|memory|redis`
 - **Redis.** Plain hashes and Python-side comparison, so the image is `redis:7.4-alpine`, not Redis
   Stack. No persistence; least-recently-used eviction at 256 MB.
 
+**Calibration result (2026-12-17, bge-small, golden v2 dev).** 0 of 42 paraphrases would reuse an
+answer: the closest pair of different-fact questions scores 0.9563, above most genuine rewordings,
+so the threshold would sit at 0.9613 and catch none. No threshold file is committed, which leaves
+the cache at exact matches only. The semantic route stays built and tested, and would need an
+embedder that separates paraphrases from near misses better.
+
 **Not done.** Caching retrieval results with no generation; cache metrics (Phase 7).
+
+
+## ADR-026: Document connectors and the S3-compatible store
+
+Status: built 2026-12-17, by the owner's instruction to batch phases. Not yet approved in the usual
+way; this also resolves ADR-009.
+
+**Context.** The assistant must index documents from SharePoint, an S3 bucket, an SFTP server and an
+SMB share without ever widening who may read them. These sources describe access in different
+ways, and none of them describes it in ours.
+
+**Decision.**
+- **Where access comes from.** SharePoint: the Graph permissions of each file. S3, SFTP, SMB: a
+  `manifest.jsonl` at the root of the share (the format the local connector already reads), because
+  object stores and file shares have no per-file group model to translate, and mapping POSIX modes
+  or NTFS security descriptors to our principals would be a guess. **Whoever can write the manifest
+  decides who can read.** Restrict it to the people who administer the share.
+- **Deny by default.** A file with no usable ACL is not indexed. SharePoint grants come only from
+  explicit user or group entries that the principal map (`config/sharepoint-principals*.yaml`) names;
+  sharing links, anyone-links, unmapped people and unknown role names grant nothing; only the roles
+  `read`, `write` and `owner` count. Manifest paths that are absolute, contain `..` or a backslash,
+  or appear twice are dropped.
+- **A listing is all or nothing.** The pipeline treats every document a connector did not list as
+  deleted. So a connector builds its whole listing first and raises on any failure (a throttled
+  call that never recovers, a bad response, a lost connection); the run then stops and the index is
+  untouched. A file the server says is gone is not listed, so the next run removes it.
+- **One design for three servers.** SFTP, SMB and S3 share `ManifestRemoteConnector` and differ only
+  in a two-method file layer (`read_bytes`, `exists`). S3 is plain HTTP with Signature V4 written
+  against the standard library (checked against botocore in the tests); the only calls are GET, HEAD
+  and, for seeding, PUT. SFTP checks the server's host key against a known-hosts file and refuses an
+  unknown one unless told to trust it on first use. SMB requires signing.
+- **S3-compatible store: SeaweedFS** (resolves ADR-009). The connector needs get and head and no
+  listing, because the manifest names the files. Measured here, SeaweedFS 4.58 idles near 120 MB,
+  inside its 384 MB cap, and turns authentication on from two environment variables. Garage needs a
+  layout and key set up by command after start; RustFS is much younger; S3Proxy brings a JVM.
+- **Test servers.** `graph-mock` (our own, built from the corpus), `chrislusf/seaweedfs`,
+  `atmoz/sftp` (rebuilt within the last week), `dockurr/samba` (updated August 2026), one per compose
+  profile, development credentials only, ports on 127.0.0.1.
+
+**Checked.** The connectors were run through the real CLI against a running mock Graph over HTTP,
+the real SeaweedFS binary, OpenSSH with password login and Samba with mandatory signing, each
+producing the same 208 document ids as the local ingest. Index parity (chunk ids, access lists,
+index version) and the zero-leak sweep run in the test suite through every connector.
+
+**Compose run (2026-12-19, owner's machine).** `graph-mock`, `seaweedfs`, `sftp` and `samba` each
+started from their profile, and `eka connectors list` inside the cli container returned all 208
+documents with the expected access lists. The GitHub `connectors` workflow has not run yet.
+
+**Not checked.** SharePoint has not been run against a live tenant. Things to confirm there: app-only sign-in sees the full permission list (Graph says
+callers may see only some permissions), `$expand=listItem($expand=fields)` on folder children, the
+role names your tenant returns, and your column names (`config/connectors.yaml` maps them).
+
+**Limits.** Every run re-reads each file to hash it (no delta sync). Files over 50 MB are refused.
+Nested Entra groups are not expanded: a grant to a group maps to that group's principal and
+membership is the directory's job. Access derived from SharePoint item-level inheritance is taken
+as Graph reports it.
+
+Defend it: a connector can only ever narrow what is indexed, never widen who may read it, and a
+half-finished listing can never delete anything.
+

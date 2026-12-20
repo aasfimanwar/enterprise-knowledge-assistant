@@ -69,6 +69,11 @@ Windows laptop setup and the 8 GB memory rules: [docs/windows-setup.md](docs/win
 
 MIT. Uses only public and synthetic data.
 
+## Index from a connector
+
+SharePoint (through Microsoft Graph), S3, SFTP and SMB each have a test server in compose. See
+`docs/connectors.md` for the steps, and ADR-026 for what each source can and cannot promise.
+
 ## Run the API
 
     docker compose --profile tools run --rm cli ingest --profile lite --corpus corpus/synthetic

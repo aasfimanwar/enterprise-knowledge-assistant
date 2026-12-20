@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
     pinecone_api_key: SecretStr | None = None
+    # Connector secrets (Phase 6). Endpoints and user names live in config/connectors.yaml.
+    graph_client_secret: SecretStr | None = None
+    s3_access_key: SecretStr | None = None
+    s3_secret_key: SecretStr | None = None
+    sftp_password: SecretStr | None = None
+    smb_password: SecretStr | None = None
     # Authentication (ADR-022). The API only accepts tokens from this issuer.
     oidc_issuer: str | None = None
     oidc_audience: str = "eka-api"

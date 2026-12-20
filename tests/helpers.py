@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from eka.connectors.base import Connector
 from eka.connectors.local_files import LocalFilesConnector
 from eka.corpus import writers as w
 from eka.embedding.hashing import HashingEmbedder
@@ -80,8 +81,8 @@ class Stack:
         self.state = state or StateDb(None)
         self.cfg = cfg or ChunkConfig()
 
-    def run(self) -> IngestReport:
-        connector = LocalFilesConnector(self.root, source=self.source)
+    def run(self, connector: Connector | None = None) -> IngestReport:
+        connector = connector or LocalFilesConnector(self.root, source=self.source)
         return IngestPipeline(connector, self.store, self.embedder, self.state, self.cfg).run()
 
     def close(self) -> None:

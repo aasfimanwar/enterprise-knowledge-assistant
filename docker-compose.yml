@@ -73,17 +73,24 @@ services:
     build:
       context: .
       args:
-        EXTRAS: "--extra ml"
+        EXTRAS: "--extra ml --extra connectors"
     image: eka-cli:dev
     entrypoint: ["eka"]
     working_dir: /work
     environment:
       # Only needed for `eka eval generation --mode record|live`. Passed through from your
       # shell or .env only when set; otherwise the container does not see them at all.
-      - EKA_GEMINI_API_KEY
-      - EKA_GROQ_API_KEY
+      EKA_GEMINI_API_KEY:
+      EKA_GROQ_API_KEY:
       # Only needed for `eka pinecone`.
-      - EKA_PINECONE_API_KEY
+      EKA_PINECONE_API_KEY:
+      # Connector secrets (Phase 6). The defaults match the test servers below, which are for
+      # local development only; set your own in .env for anything else.
+      EKA_GRAPH_CLIENT_SECRET: ${EKA_GRAPH_CLIENT_SECRET:-mock-client-secret}
+      EKA_S3_ACCESS_KEY: ${EKA_S3_ACCESS_KEY:-eka-dev-access}
+      EKA_S3_SECRET_KEY: ${EKA_S3_SECRET_KEY:-eka-dev-secret-key-123}
+      EKA_SFTP_PASSWORD: ${EKA_SFTP_PASSWORD:-dev-sftp-pass}
+      EKA_SMB_PASSWORD: ${EKA_SMB_PASSWORD:-dev-smb-pass}
     volumes:
       - ./corpus:/work/corpus
       - ./data:/work/data
@@ -93,6 +100,66 @@ services:
       - ./.git:/work/.git:ro
       - ./config:/app/config:ro
     mem_limit: 2048m
+
+  # ---- Phase 6: one test server per connector. Start one, then run the cli service:
+  #   docker compose --profile connector-s3 up -d
+  #   docker compose --profile tools run --rm cli connectors seed-s3
+  #   docker compose --profile tools run --rm cli ingest --from s3 --source-name synthetic
+  graph-mock:
+    # A stand-in for Microsoft Graph built from ./corpus/synthetic (see docs/connectors.md).
+    profiles: ["connector-sharepoint"]
+    build:
+      context: .
+      args:
+        EXTRAS: "--extra ml --extra connectors"
+    image: eka-cli:dev
+    entrypoint: ["eka"]
+    command: ["connectors", "graph-mock", "--corpus", "/work/corpus/synthetic", "--host", "0.0.0.0", "--port", "8081"]
+    working_dir: /work
+    volumes:
+      - ./corpus:/work/corpus:ro
+    ports:
+      - "127.0.0.1:8081:8081"
+    mem_limit: 128m
+
+  seaweedfs:
+    # S3-compatible store (ADR-026). The credentials turn authentication on; without them
+    # SeaweedFS would accept anyone.
+    profiles: ["connector-s3"]
+    image: chrislusf/seaweedfs:latest
+    command: ["server", "-s3", "-s3.port=8333", "-dir=/data", "-master.volumeSizeLimitMB=64", "-volume.max=10", "-ip.bind=0.0.0.0"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${EKA_S3_ACCESS_KEY:-eka-dev-access}
+      AWS_SECRET_ACCESS_KEY: ${EKA_S3_SECRET_KEY:-eka-dev-secret-key-123}
+    ports:
+      - "127.0.0.1:8333:8333"
+    mem_limit: 384m
+
+  sftp:
+    profiles: ["connector-sftp"]
+    image: atmoz/sftp:debian
+    command: ["eka:${EKA_SFTP_PASSWORD:-dev-sftp-pass}:1001"]
+    volumes:
+      - ./corpus/synthetic:/home/eka/corpus:ro
+    ports:
+      - "127.0.0.1:2222:22"
+    mem_limit: 64m
+
+  samba:
+    profiles: ["connector-smb"]
+    image: dockurr/samba:latest
+    environment:
+      NAME: Shared
+      USER: eka
+      PASS: ${EKA_SMB_PASSWORD:-dev-smb-pass}
+      RW: "false"
+    volumes:
+      # Where the image keeps the share has moved between versions; offering both is harmless.
+      - ./corpus/synthetic:/shared:ro
+      - ./corpus/synthetic:/storage:ro
+    ports:
+      - "127.0.0.1:4450:445"
+    mem_limit: 128m
 
   verify:
     # ruff, mypy, pytest, doctor and corpus verify in Linux, against the repository mounted at /app.

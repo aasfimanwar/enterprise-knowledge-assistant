@@ -5,23 +5,12 @@ Files that are not listed in the manifest are never indexed: no ACL means no acc
 
 from __future__ import annotations
 
-import json
-import logging
 from collections.abc import Iterator
-from datetime import date, datetime
 from pathlib import Path
-from typing import Any
 
 from eka.connectors.base import ConnectorError
+from eka.connectors.manifest import MANIFEST_NAME, parse_manifest
 from eka.documents import SourceItem
-
-log = logging.getLogger(__name__)
-
-MANIFEST_NAME = "manifest.jsonl"
-
-
-def _opt_date(value: Any) -> date | None:
-    return date.fromisoformat(value) if value else None
 
 
 class LocalFilesConnector:
@@ -36,29 +25,7 @@ class LocalFilesConnector:
         manifest = self._manifest_path()
         if not manifest.exists():
             raise ConnectorError(f"no {MANIFEST_NAME} in {self.root}; nothing may be indexed")
-        with manifest.open(encoding="utf-8") as handle:
-            for line_no, line in enumerate(handle, start=1):
-                if not line.strip():
-                    continue
-                try:
-                    entry = json.loads(line)
-                    yield SourceItem(
-                        source=self.source,
-                        uri=entry["path"],
-                        title=entry["title"],
-                        doc_type=Path(entry["path"]).suffix.lstrip(".").lower(),
-                        last_modified=datetime.fromisoformat(entry["last_modified"]),
-                        acl=tuple(entry["acl"]),
-                        department=entry["department"],
-                        sensitivity=entry["sensitivity"],
-                        series_id=entry.get("series_id"),
-                        version=entry.get("version"),
-                        effective_date=_opt_date(entry.get("effective_date")),
-                        valid_until=_opt_date(entry.get("valid_until")),
-                        region=entry.get("region"),
-                    )
-                except (KeyError, ValueError) as exc:
-                    log.warning("skipping manifest line %d: %s", line_no, exc)
+        yield from parse_manifest(manifest.read_text(encoding="utf-8"), self.source)
 
     def read(self, item: SourceItem) -> bytes:
         path = (self.root / item.uri).resolve()

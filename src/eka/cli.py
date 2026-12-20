@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 
 from eka.config import Settings, load_profile
+from eka.connectors.base import Connector, ConnectorError
+from eka.connectors.cli import add_connectors_parser, add_source_flags, cmd_connectors
 from eka.connectors.local_files import LocalFilesConnector
 from eka.embedding.base import Embedder
 from eka.embedding.hashing import HashingEmbedder
@@ -86,6 +88,14 @@ def build_parser() -> argparse.ArgumentParser:
     ing.add_argument(
         "--corpus", type=Path, action="append", help="folder with manifest.jsonl (repeatable)"
     )
+    ing.add_argument(
+        "--from",
+        dest="origin",
+        choices=["local", "sharepoint", "s3", "sftp", "smb"],
+        default="local",
+        help="where the documents are; anything but local needs config/connectors.yaml",
+    )
+    add_source_flags(ing)
     ing.add_argument("--chunk-strategy", choices=STRATEGIES, default="recursive")
     ing.add_argument("--max-words", type=int, default=180)
     ing.add_argument("--overlap", type=int, default=30)
@@ -107,6 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_eval_parser(sub, _add_common)
     add_pinecone_parser(sub, _add_common)
+    add_connectors_parser(sub, add_source_flags)
     return parser
 
 
@@ -168,6 +179,22 @@ def cmd_corpus(args: argparse.Namespace) -> int:
     return 1 if bad else 0
 
 
+def _connectors(args: argparse.Namespace, corpora: list[Path]) -> list[tuple[str, Connector]]:
+    if args.origin == "local":
+        return [(root.name, LocalFilesConnector(root, source=root.name)) for root in corpora]
+    from eka.config import Settings
+    from eka.connectors.config import build_connector, load_connectors_config
+
+    connector = build_connector(
+        args.origin,
+        Settings(),
+        load_connectors_config(),
+        source=args.source_name,
+        accept_new_host_key=args.accept_new_host_key,
+    )
+    return [(args.source_name or args.origin, connector)]
+
+
 def cmd_ingest(args: argparse.Namespace) -> int:
     corpora = args.corpus or [DEFAULT_CORPUS]
     index_dir, state_path = index_paths(args.data_dir, args.profile)
@@ -182,11 +209,19 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     state = StateDb(state_path)
     started = time.perf_counter()
     try:
-        for root in corpora:
-            connector = LocalFilesConnector(root, source=root.name)
-            report = IngestPipeline(connector, store, embedder, state, cfg).run()
+        for label, connector in _connectors(args, corpora):
+            try:
+                report = IngestPipeline(connector, store, embedder, state, cfg).run()
+            except ConnectorError as exc:
+                # Nothing was changed: a source that cannot be listed in full is never half-applied.
+                print(f"[{label}] connector error, index left as it was: {exc}", file=sys.stderr)
+                return 1
+            finally:
+                close = getattr(getattr(connector, "fs", None), "close", None)
+                if close is not None:
+                    close()
             print(
-                f"[{root.name}] seen={report.seen} added={report.added} "
+                f"[{label}] seen={report.seen} added={report.added} "
                 f"updated={report.updated} unchanged={report.unchanged} "
                 f"deleted={report.deleted} failed={report.failed} "
                 f"chunks+={report.chunks_upserted} chunks-={report.chunks_deleted}"
@@ -297,6 +332,7 @@ def main(argv: list[str] | None = None) -> int:
         "status": cmd_status,
         "eval": cmd_eval,
         "pinecone": cmd_pinecone,
+        "connectors": cmd_connectors,
     }
     return handlers[args.command](args)
 

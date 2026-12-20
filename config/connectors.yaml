@@ -1,0 +1,31 @@
+# Where each source lives. No secrets here: they come from the environment (see .env.example).
+# The defaults point at the services in docker-compose.yml, so run `eka` inside the cli container.
+sharepoint:
+  # Test server: `docker compose --profile connector-sharepoint up -d`. For a real tenant set
+  # mock: false, base_url: https://graph.microsoft.com/v1.0, your tenant and client ids and
+  # drive id, and write your own principal map (docs/connectors.md).
+  mock: true
+  base_url: http://graph-mock:8081/v1.0
+  token_url: http://graph-mock:8081/mock-tenant/oauth2/v2.0/token
+  tenant_id: mock-tenant
+  client_id: mock-client
+  drive_id: eka-drive
+  principal_map: config/sharepoint-principals.mock.yaml
+s3:
+  endpoint: http://seaweedfs:8333
+  insecure_http: true # the local test store only; use https for anything real
+  bucket: corpus
+  prefix: ""
+  region: us-east-1
+sftp:
+  host: sftp
+  port: 22
+  username: eka
+  root: /corpus # the folder on the server that holds manifest.jsonl
+  known_hosts: data/sftp_known_hosts
+smb:
+  host: samba
+  port: 445
+  share: Shared
+  username: eka
+  root: ""

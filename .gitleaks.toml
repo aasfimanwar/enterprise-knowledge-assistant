@@ -1,3 +1,15 @@
-# Extend the default ruleset; add allowlists here only with a written reason.
+# The test servers in docker-compose.yml use fixed development credentials on purpose. They only
+# work against those local containers. Anything else that looks like a secret is still reported.
 [extend]
 useDefault = true
+
+[allowlist]
+description = "development credentials for the local test servers"
+regexes = [
+  '''eka-dev-access''',
+  '''eka-dev-secret-key-123''',
+  '''dev-sftp-pass''',
+  '''dev-smb-pass''',
+  '''mock-client-secret''',
+  '''mock-access-token''',
+]

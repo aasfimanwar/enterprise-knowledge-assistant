@@ -16,9 +16,10 @@ import yaml
 
 COMPOSE = Path(__file__).resolve().parents[2] / "docker-compose.yml"
 WSL_BUDGET_MIB = 2560
-# Profiles that may run alongside "core". Connector profiles are added in Phase 6
-# and are never combined with each other (one connector at a time).
-ALONGSIDE_CORE = ["connector-sftp", "connector-smb", "connector-s3"]
+# Profiles that may run alongside "core" or "tools". Connector profiles are never combined with
+# each other (one connector at a time).
+CONNECTORS = ["connector-sharepoint", "connector-sftp", "connector-smb", "connector-s3"]
+ALONGSIDE_CORE = CONNECTORS
 
 
 def _services() -> dict[str, dict[str, Any]]:
@@ -71,3 +72,14 @@ def test_tools_profile_runs_alone_within_the_wsl_budget() -> None:
 def test_verify_profile_runs_alone_within_the_wsl_budget() -> None:
     assert _total_for({"verify"}) <= WSL_BUDGET_MIB
     assert {"verify"} & {p for s in _services().values() for p in s.get("profiles", [])}
+
+
+@pytest.mark.parametrize("connector", CONNECTORS)
+def test_the_cli_plus_one_connector_fits_the_wsl_budget(connector: str) -> None:
+    """You index from a connector by running the cli next to its test server."""
+    assert _total_for({"tools", connector}) <= WSL_BUDGET_MIB
+
+
+def test_every_connector_profile_has_a_service() -> None:
+    used = {p for svc in _services().values() for p in svc.get("profiles", [])}
+    assert set(CONNECTORS) <= used

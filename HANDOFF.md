@@ -48,8 +48,9 @@ down. Read `README.md` (phase table), `DECISIONS.md` (ADR-001 to 024), `docs/arc
 | 2 Evaluation harness | Code done. **Open (needs the owner):** record generation, label 30 cases, grading pass, judge calibration |
 | 3 Hybrid retrieval | Done. Default retriever `hybrid` (no reranker), floors committed |
 | 4 API, auth, ACL, Pinecone | 4a auth, 4b query API, 4c generation and streaming: done and verified (457 tests pass in the verify container, last commit `c5828b6`). 4d Pinecone adapter built and tested offline, manual parity run pending (`docs/pinecone-parity.md`). 4e `api` + Redis in compose and the CI smoke built (first CI run pending). |
-| 5 Semantic cache | Built, ADR-025. **Open:** run `eka eval calibrate-cache --profile lite` and commit `evals/cache_threshold.json` |
-| 6 to 10 | Not started (connectors; observability and audit; security; delivery; documentation) |
+| 5 Semantic cache | Built, ADR-025. Calibrated: no safe threshold exists with bge-small (0 of 42 paraphrases), so no threshold file is committed and the cache is exact-match only |
+| 6 Connectors | Built, ADR-026: SharePoint (Graph, mock server), S3 (SeaweedFS), SFTP, SMB. Listed 208 documents from all four test servers in compose (2026-12-19). **Open:** the manual `connectors` workflow has never run; no live SharePoint tenant |
+| 7 to 10 | Not started (observability and audit; security; delivery; documentation) |
 
 Key numbers (LITE, golden v2, dev split of 157 cases, all in `RESULTS.md`): hybrid recall@5 0.967,
 MRR@10 0.932, nDCG@10 0.874, recall@1 0.898, zero access leaks across 78 deny-sweep queries,
@@ -77,9 +78,10 @@ before the model**, so the model's own refusal matters and is not yet measured.
    say the judge is not calibrated. ADR-018 still needs the owner's decision.
 5. **Pinecone parity run (manual).** Follow `docs/pinecone-parity.md` and record the result in
    `RESULTS.md`. The adapter is built against API version `2026-04`; see ADR-023 "As built".
-6. **4e.** Add an `api` service (profile `core`) built with `--extra ml`, memory under 1 GiB; CI smoke
-   (`/healthz` answers, unauthenticated query is 401); document the run order (ingest first, because
-   Qdrant's local store takes a file lock); exercise the client-disconnect path for real.
+6. **Check CI.** The first run of the one-command start job (`api` and Redis in compose) and the
+   manual `connectors` workflow (Actions, run workflow) have not happened yet. Fix what they show.
+7. **Smoke-run findings.** Answers cite as `[1, 2]`; the parser now reads that. The three ambiguous
+   cases get no US documents from retrieval, so they answer one region only. Do not tune on three cases.
 
 ## Known issues and watch-list
 

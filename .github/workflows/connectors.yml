@@ -1,0 +1,46 @@
+name: connectors
+
+# Manual: starts each test server, indexes the synthetic corpus through its connector and checks
+# that every document arrived. It is not part of the main CI because it pulls several images.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: ${{ matrix.kind }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [sharepoint, s3, sftp, smb]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # The containers run as uid 10001; the bind-mounted folder must let them write.
+      - name: Build the CLI image
+        run: |
+          mkdir -p data && chmod -R a+rwX data
+          docker compose --profile tools build cli
+      - name: Start the test server
+        run: |
+          docker compose --profile connector-${{ matrix.kind }} up -d
+          sleep 15
+          docker compose --profile connector-${{ matrix.kind }} ps
+      - name: Seed the S3 store
+        if: matrix.kind == 's3'
+        run: docker compose --profile tools run --rm cli connectors seed-s3
+      - name: List, then index through the connector
+        run: |
+          flags=""
+          if [ "${{ matrix.kind }}" = "sftp" ]; then flags="--accept-new-host-key"; fi
+          docker compose --profile tools run --rm cli connectors list --from ${{ matrix.kind }} $flags
+          out=$(docker compose --profile tools run --rm cli ingest --from ${{ matrix.kind }} $flags \
+            --profile hashing --source-name synthetic)
+          echo "$out"
+          echo "$out" | grep -q "seen=208 added=208 .* failed=0"
+      - name: Server log if it failed
+        if: failure()
+        run: docker compose --profile connector-${{ matrix.kind }} logs --tail 80
