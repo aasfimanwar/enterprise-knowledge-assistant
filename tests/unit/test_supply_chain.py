@@ -25,3 +25,11 @@ def test_every_github_action_is_pinned_to_a_full_commit() -> None:
 def test_dependabot_keeps_the_pins_and_the_lockfile_current() -> None:
     text = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
     assert "github-actions" in text and "uv" in text
+
+
+def test_the_suite_never_writes_to_the_real_audit_folder() -> None:
+    """The default is data/audit beside the working directory; the suite must have moved it."""
+    from eka.config import Settings
+
+    audit_dir = Settings(_env_file=None).audit_dir
+    assert audit_dir.is_absolute() and audit_dir != ROOT / "data" / "audit"

@@ -875,9 +875,14 @@ for actions, locked packages and base images; a weekly vulnerability audit of th
 second model deciding what the first may see); blocking whole documents that trip a rule (one
 sentence should not hide a policy); relying on the prompt alone to resist injection.
 
-**Consequences.** Run `eka ingest` after pulling this change: every document re-indexes once. Re-run
-the retrieval eval on the `lite` profile and compare with RESULTS.md before relying on the
-sanitised index. The generation eval now measures answers after the cleaner, as production would.
+**Measured on the owner's machine (2026-12-23, LITE, dev split, hybrid).** Sanitising touched exactly
+the seven planted documents (10 emails, 7 National Insurance numbers, 10 mobile numbers, 6 dates of
+birth; instruction-like text in three). Against the same day's unsanitised run, MRR@10 moved from
+0.932 to 0.924, recall@1 from 0.898 to 0.891 and recall@5 from 0.967 to 0.960; recall@1 and
+recall@10 each fell by one case in 137. All stay above the floors in `evals/thresholds.json`, and
+leaks stay at 0 in 78.
+
+**Consequences.** Run `eka ingest` after pulling this change: every document re-indexes once. The generation eval now measures answers after the cleaner, as production would.
 
 Defend it: each layer assumes the one before it failed.
 

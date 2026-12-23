@@ -37,6 +37,11 @@ bootstrap intervals. Full detail, configuration and caveats for each run are in
 
 - Combining the two searches beat either alone; the reranker made first-place accuracy slightly
   worse at about nineteen times the latency, so it is off by default.
+- The table is from before the Phase 8 sanitiser. On the sanitised index the same hybrid retriever
+  scores MRR@10 0.924, recall@1 0.891 and recall@5 0.960 (run `retrieval-lite-dev-20261223-223154`):
+  recall@1 and recall@10 each fell by exactly one case in 137, all still above the committed
+  floors. The same day, on the unsanitised index with a rebuilt image, it scored 0.932, 0.898 and
+  0.967, so the pair of runs isolates the sanitiser's cost.
 - **Access leaks: 0 in 78 queries** built to tempt a leak, for every retriever, and zero again for
   every connector in the test suite.
 - Small strata (conflicts, expired documents, injection, multi-hop, unanswerable) have fewer than

@@ -51,7 +51,7 @@ down. Read `README.md` (phase table), `DECISIONS.md` (ADR-001 to 024), `docs/arc
 | 5 Semantic cache | Built, ADR-025. Calibrated: no safe threshold exists with bge-small (0 of 42 paraphrases), so no threshold file is committed and the cache is exact-match only |
 | 6 Connectors | Built, ADR-026: SharePoint (Graph, mock server), S3 (SeaweedFS), SFTP, SMB. Listed 208 documents from all four test servers in compose (2026-12-19). **Open:** the manual `connectors` workflow has never run; no live SharePoint tenant |
 | 7 Observability | Built, ADR-027: hash-chained audit trail, metrics, tracing to Langfuse, shadow cost, `eka loadtest`. **Open:** run `eka loadtest` against the lite service and record the figures in RESULTS.md |
-| 8 Security | Built, ADR-028: sanitiser measured on the planted traps, answer cleaner, headers, pinned actions, weekly audit. **Open:** re-run the lite retrieval eval and compare with RESULTS.md (the index is now sanitised) |
+| 8 Security | Built, ADR-028: sanitiser measured on the planted traps, answer cleaner, headers, pinned actions, weekly audit. Re-run on the sanitised lite index: MRR@10 0.924, recall@5 0.960, leaks 0 (above floors). **Open:** append both runs to RESULTS.md |
 | 9 Delivery | Built, ADR-029 **proposed**: `deploy/`, offline-signed demo tokens. Nothing deployed. **Needs you:** host, domain, which users get tokens |
 | 10 Documentation | Done: README, architecture sections 9 to 14, `docs/decisions.md`, `docs/interview-notes.md`, `docs/security.md`, `docs/deploy.md` |
 
