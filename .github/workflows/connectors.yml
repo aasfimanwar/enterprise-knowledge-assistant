@@ -18,7 +18,7 @@ jobs:
       matrix:
         kind: [sharepoint, s3, sftp, smb]
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The containers run as uid 10001; the bind-mounted folder must let them write.
       - name: Build the CLI image
         run: |

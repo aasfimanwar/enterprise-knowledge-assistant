@@ -1,8 +1,9 @@
-# Architecture (Phase 0)
+# Architecture
 
-Status: Phases 1 to 3 are built (ingestion, dense and hybrid retrieval, evaluation harness, record/replay
-LLM layer); everything else is design, labelled with the phase that builds it. Decisions and rejected alternatives live in
-[DECISIONS.md](../DECISIONS.md).
+Status: every phase is built (sections 6 to 14 describe each as it stands); the demo deployment
+is built but not yet run anywhere. Where the build differs from the original design, the section
+says so. Decisions and rejected alternatives live in [DECISIONS.md](../DECISIONS.md), summarised in
+[decisions.md](decisions.md).
 
 ## 1. Components
 
@@ -128,14 +129,16 @@ flowchart LR
 
 The test split stays locked until the final report; nothing is tuned on it.
 
-## 4. Failure behaviour (to be implemented in the named phase)
+## 4. Failure behaviour
 
-| Failure | Intended behaviour | Phase |
-|---------|--------------------|-------|
-| Redis down | Fail open to the full pipeline | 5 |
-| Vector store quota / 429 | Quota guard plus graceful handling, tested | 4 |
-| Connector error | Retry, then dead-letter queue; sync state stays consistent | 6 |
-| Weak evidence | Answer "not enough evidence" (calibrated threshold) | 3 |
+| Failure | Behaviour | Where it is tested |
+|---------|-----------|--------------------|
+| Redis down | A cache miss: the full pipeline runs. Never widens what a caller gets | `test_cache`, `test_cache_redis` |
+| Vector store quota or 429 | Bounded retries, then the request fails with 503; a local daily counter stops runaway loops | `test_pinecone` |
+| Connector error | A listing that fails part way raises and the index is left exactly as it was; one unreadable file goes to the dead-letter queue; a file the server no longer has is removed | `test_connectors_pipeline`, `test_manifest_and_smb` |
+| Weak evidence | "Not enough evidence", from a threshold calibrated on the golden set | `test_grounded`, evaluation |
+| Audit folder not writable | `/readyz` fails and the service stops answering; one failed write is counted, not fatal | `test_api_telemetry` |
+| A model that misbehaves | Its answer is cleaned and its citations checked before anyone sees them | `test_security_pipeline`, `test_grounded` |
 
 ## 5. Machine budget
 
@@ -219,3 +222,61 @@ flowchart LR
 - `eka eval ablate` compares `dense`, `bm25`, `hybrid`, `hybrid-nocollapse` and `hybrid-rerank` on the
   dev split. `eka query --retriever ...` runs any of them by hand.
 - The keyword index is written with the chunks, so it is always as fresh as the vector index.
+
+## 9. Phase 4 as built: the service
+
+`src/eka/api`. A FastAPI app with one worker. A request passes, in order: request id and security
+headers; token check (`auth/`: signature, issuer, audience, expiry; principals come from the token's
+groups); per-user rate limit and a two-slot concurrency cap; the answer cache; retrieval; generation;
+audit. Retrieval applies the caller's principals inside the vector store query, and then looks each
+hit up in SQLite and drops any whose access list does not allow the caller (`acl_dropped` should
+always be zero; it is a metric). Chunk text comes only from SQLite, so what a vector store returns
+is ids and filter fields. `GET /readyz` is false until the index, the verifier, the audit folder
+and, if switched on, the generator are all usable.
+
+Pinecone (`vectorstore/pinecone.py`) is an alternative store behind the same interface, over its
+REST API pinned to version 2026-04, filled by copying the local vectors (`eka pinecone push`) and
+compared with the local store by `eka pinecone parity`. The service itself still uses the local
+store.
+
+## 10. Phase 5 as built: the answer cache
+
+`src/eka/cache`. Entries live in a scope made from the caller's exact principals, the index version,
+the prompt, model, retriever, embedder, refusal threshold and `top_k`, so different access never
+shares an entry and any document change starts a new scope. A hit needs the same question
+(case and spacing ignored) or, if a threshold has been calibrated, a close rewording with the same
+numbers and names; each hit is re-checked against SQLite before it is served. With the embedder in
+use no safe threshold exists, so only the first rule applies. Redis stores plain hashes; failures
+are misses. ADR-025.
+
+## 11. Phase 6 as built: connectors
+
+`src/eka/connectors`. A connector yields documents with an access list and reads their bytes.
+SharePoint takes access from Microsoft Graph permissions (explicit users and groups named in a
+principal map; links and unknown roles grant nothing). S3, SFTP and SMB share one design: a
+`manifest.jsonl` at the root names the files and who may read them, and a two-method file layer
+differs per protocol. Every listing is all or nothing, because the pipeline treats unlisted
+documents as deleted. ADR-026 and [connectors.md](connectors.md).
+
+## 12. Phase 7 as built: observability
+
+`src/eka/observability`. Each query, rejected token, service start and ingest run is appended to a
+hash-chained audit file (one chain per writer). Metrics are in-process counters and histograms
+shown at `/metrics` only when switched on. Traces go to Langfuse over OpenTelemetry when configured
+and carry ids, timings, counts and a keyed hash of the user, never text. Each answer's audit record
+carries tokens and an estimated list-price cost. ADR-027.
+
+## 13. Phase 8 as built: sanitising
+
+`src/eka/security`. Before indexing: hidden characters stripped, sentences that address a model
+removed, personal data of fixed shapes replaced by markers; the rule set's fingerprint is part of
+every document's change hash. On the way out: the model's answer loses images, HTML, non-web links,
+hidden characters and personal data. Measured against the corpus's planted traps, with the gaps
+recorded in the tests. ADR-028 and [security.md](security.md).
+
+## 14. Phase 9 as built: delivery
+
+`deploy/`. Caddy is the only published service, with automatic TLS; the API and Redis are reachable
+only through it, and operator endpoints answer 404 there. Sign-in for a demo uses tokens signed
+offline by the owner (`eka auth`), so the server holds only a public key set. Not yet deployed.
+ADR-029 and [deploy.md](deploy.md).

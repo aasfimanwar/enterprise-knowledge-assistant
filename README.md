@@ -1,85 +1,150 @@
 # Enterprise Knowledge Assistant
 
-A multi-source, ACL-aware enterprise RAG system built to be measured: it answers questions over
-local files, SharePoint (via Microsoft Graph) and server sources, cites its sources, respects who
-may see what, and reports evaluation, latency and cost numbers from real runs only.
+Ask a question in plain English and get an answer with citations, drawn only from the documents
+you are allowed to read. The same question asked by two people can get two different answers, and
+that is the point.
 
-> Status: **Phase 1 (corpus and core pipeline)**. Local files are ingested, chunked, embedded and
-> searched from a CLI, with access control. There is no answer generation and no API beyond
-> `/healthz` yet. See the phase table below.
+It is built to be measured, not just demonstrated: every number below comes from a recorded run,
+and the places where it falls short are written down in [docs/security.md](docs/security.md) and
+[DECISIONS.md](DECISIONS.md).
 
-## Quick start
+## What it does
 
-```bash
-docker compose --profile core up --build --wait
-curl http://127.0.0.1:8000/healthz
-docker compose --profile core down
+- **Reads documents from five places**: local files, SharePoint (through Microsoft Graph), an
+  S3-compatible bucket, SFTP and SMB. Each document arrives with its access list. No access list,
+  no indexing.
+- **Finds the right passages** with keyword and vector search combined, applying the caller's access
+  *before* ranking and checking it again against a second source of truth afterwards.
+- **Answers only from what it found**, cites passages, says "not enough evidence" when that is true,
+  and says so when two documents disagree.
+- **Protects what it reads**: removes personal data and instructions aimed at the model before
+  indexing, and cleans the model's answer before anyone sees it.
+- **Leaves a trail**: a tamper-evident audit log, metrics, optional traces and an estimate of what
+  each answer would cost at list price.
+
+## Results so far
+
+LITE profile (a laptop with 8 GB), golden set `golden-8538c6a5ba80`, dev split, 157 cases, 95%
+bootstrap intervals. Full detail, configuration and caveats for each run are in
+[RESULTS.md](RESULTS.md).
+
+| Retriever | MRR@10 | recall@1 | recall@5 | median time |
+|---|---|---|---|---|
+| dense (bge-small) | 0.857 | 0.763 | 0.949 | 34 ms |
+| keyword (BM25) | 0.897 | 0.850 | 0.942 | 4 ms |
+| **hybrid (rank fusion)** | **0.935** | **0.901** | **0.967** | 68 ms |
+| hybrid + cross-encoder rerank | 0.927 | 0.876 | 0.971 | 1277 ms |
+
+- Combining the two searches beat either alone; the reranker made first-place accuracy slightly
+  worse at about nineteen times the latency, so it is off by default.
+- **Access leaks: 0 in 78 queries** built to tempt a leak, for every retriever, and zero again for
+  every connector in the test suite.
+- Small strata (conflicts, expired documents, injection, multi-hop, unanswerable) have fewer than
+  ten cases each and are too small to compare.
+- **Not yet measured**: answer quality. The generation evaluation needs a full recording run and a
+  human check of the judge (see Phases). The first three-case smoke run is not evidence of anything.
+
+## How it works
+
+```mermaid
+flowchart LR
+  S[SharePoint / S3 / SFTP / SMB / files] --> C[connectors<br/>access list or nothing]
+  C --> Z[sanitise<br/>personal data, injected text]
+  Z --> I[parse, chunk, embed]
+  I --> V[(vector store)]
+  I --> Q[(SQLite: text, access lists, keyword index)]
+  U[signed-in user] --> A[API<br/>token, limits]
+  A --> K{answer cache<br/>scoped to this user's access}
+  K -- miss --> R[hybrid search<br/>access applied, then re-checked]
+  R --> G[grounded answer<br/>refuse if thin, cite, clean]
+  V --> R
+  Q --> R
+  G --> A
+  A -.-> L[audit log, metrics, traces]
 ```
 
-Local development (Python 3.12, [uv](https://docs.astral.sh/uv/)):
+The components, the query path and the places access is enforced are in
+[docs/architecture.md](docs/architecture.md).
+
+## Try it
+
+Python 3.12 with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv sync --all-extras
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
-uv run pre-commit install --hook-type pre-commit --hook-type commit-msg
-```
-
-Try the pipeline on the synthetic corpus (the first real run downloads the embedding model):
-
-```bash
-uv run eka doctor                                   # can this machine run it?
-uv run eka corpus verify                            # corpus matches its manifest
-uv run eka ingest --profile lite                    # bge-small; add --profile hashing to stay offline
+uv run eka doctor                         # can this machine run it?
+uv run eka corpus verify                  # the synthetic corpus matches its manifest
+uv run eka ingest --profile lite          # add --profile hashing to stay offline
 uv run eka query "How many days of annual leave do UK employees get?" --as bob
 uv run eka query "Show me the Director salary band" --as gina    # a contractor: nothing leaks
-uv run eka status
 ```
 
-If Windows blocks native packages, the same commands run in a container:
-`docker compose --profile tools run --rm cli doctor`.
+If your machine blocks native Python packages (Windows Application Control), everything runs in a
+container instead: `docker compose --profile verify run --rm --build verify` runs the checks and
+`docker compose --profile tools run --rm cli <command>` runs any command above. See
+[docs/windows-setup.md](docs/windows-setup.md).
 
-Windows laptop setup and the 8 GB memory rules: [docs/windows-setup.md](docs/windows-setup.md).
+The service, with sign-in switched to the built-in development issuer:
 
-## Documents
+```bash
+docker compose --profile tools run --rm cli ingest --profile lite
+EKA_DEV_ISSUER=1 docker compose --profile core up -d --build --wait
+curl http://127.0.0.1:8000/readyz
+```
 
-- [docs/architecture.md](docs/architecture.md): components, query path, ACL enforcement points, eval flow
-- [docs/corpus.md](docs/corpus.md): the synthetic corpus, its traps, ground truth and limitations
-- [DECISIONS.md](DECISIONS.md): ADRs with rejected alternatives
-- [RESULTS.md](RESULTS.md): every evaluation run with its configuration
-- [evals/README.md](evals/README.md): golden set, cassettes, thresholds, the test-split log
-- [LEARNINGS.md](LEARNINGS.md): what broke and how it was fixed
+Index from another source, check the audit trail, measure the service:
+
+```bash
+uv run eka connectors list --from sharepoint        # see docs/connectors.md for the test servers
+uv run eka audit verify                             # was any record changed, lost or reordered?
+uv run eka audit summary                            # outcomes and estimated cost
+uv run eka loadtest --url http://127.0.0.1:8000     # needs the service running
+```
 
 ## Phases
 
-| Phase | Scope | Status |
-|------:|-------|--------|
-| 0 | Architecture, ADRs, skeleton, compose, CI | Done |
-| 1 | Synthetic corpus and core pipeline on local files | Done |
-| 2 | Evaluation harness, golden set, baseline, judge calibration | Code done; generation recording and judge calibration still need you |
-| 3 | Hybrid retrieval, RRF, reranker, ablations | Done |
-| 4 | API, OIDC auth, ACL at query time, Pinecone adapter | In progress (4a to 4c done: auth, query API, grounded generation and streaming; Pinecone adapter next) |
-| 5 | Semantic cache and cache evaluation | Not started |
-| 6 | Connectors: SharePoint (mock Graph), SFTP/SMB, S3 | Not started |
-| 7 | Observability, cost, audit log, dashboard, runbook | Not started |
-| 8 | Security: injection, PII, OWASP LLM checklist | Not started |
-| 9 | Delivery: Docker, Bicep, free-host demo | Not started |
-| 10 | Documentation and demo script | Not started |
+| Phase | Scope | State |
+|---:|---|---|
+| 0 | Architecture, decisions, skeleton, CI | Done |
+| 1 | Synthetic corpus, ingestion, baseline retrieval | Done |
+| 2 | Evaluation harness, golden set, judge calibration | Code done. **Needs you:** a full generation recording and a human check of 30 judged answers |
+| 3 | Hybrid retrieval, fusion, reranker, ablations | Done |
+| 4 | API, sign-in, access at query time, grounded answers, Pinecone | Done. The Pinecone parity run is manual and not yet run ([docs/pinecone-parity.md](docs/pinecone-parity.md)) |
+| 5 | Answer cache | Done. No safe similarity threshold exists with this embedder, so it reuses answers only for the same question (ADR-025) |
+| 6 | Connectors: SharePoint, S3, SFTP, SMB | Done and run against real servers. SharePoint not yet run against a live tenant ([docs/connectors.md](docs/connectors.md)) |
+| 7 | Audit trail, metrics, tracing, cost estimates, load test | Done |
+| 8 | Personal-data removal, injection defences, supply-chain checks | Done ([docs/security.md](docs/security.md)) |
+| 9 | Demo deployment | Built, **not deployed**; host and sign-in await your decision (ADR-029, [docs/deploy.md](docs/deploy.md)) |
+| 10 | Documentation | This, plus the files below |
 
-## Licence
+## What it does not do
 
-MIT. Uses only public and synthetic data.
+The honest list is in [docs/security.md](docs/security.md#not-covered-on-purpose-or-for-now). The
+short version: a false fact in a document looks like any other fact; names are not redacted; the
+model provider sees the passages a user may read; there is one server and one process; and the
+demo has never been deployed.
 
-## Index from a connector
+## Documents
 
-SharePoint (through Microsoft Graph), S3, SFTP and SMB each have a test server in compose. See
-`docs/connectors.md` for the steps, and ADR-026 for what each source can and cannot promise.
+- [docs/architecture.md](docs/architecture.md): components, query path, where access is enforced
+- [docs/decisions.md](docs/decisions.md): every decision in one table; [DECISIONS.md](DECISIONS.md) has the reasoning and the alternatives rejected
+- [docs/security.md](docs/security.md): threats, controls, the tests that prove them, and the gaps
+- [docs/connectors.md](docs/connectors.md), [docs/deploy.md](docs/deploy.md), [docs/corpus.md](docs/corpus.md), [docs/pinecone-parity.md](docs/pinecone-parity.md)
+- [docs/interview-notes.md](docs/interview-notes.md): the decisions I would defend, and what went wrong
+- [RESULTS.md](RESULTS.md): every evaluation run with its configuration
+- [LEARNINGS.md](LEARNINGS.md): what broke and how it was fixed
+- [evals/README.md](evals/README.md): the golden set, recordings and thresholds
+- [SECURITY.md](SECURITY.md): how to report a problem
 
-## Run the API
+## Repository map
 
-    docker compose --profile tools run --rm cli ingest --profile lite --corpus corpus/synthetic
-    $env:EKA_DEV_ISSUER = "1"      # local development only; no real sign-in
-    docker compose --profile core up -d --build --wait
-    curl http://127.0.0.1:8000/readyz
-
-Stop the API before running `ingest` again. The `cli` and `core` profiles share `./data` and should
-not run together.
+| Folder | Holds |
+|---|---|
+| `src/eka/connectors` | SharePoint (Graph), S3, SFTP, SMB, local files, and the test stand-in for Graph |
+| `src/eka/ingestion`, `retrieval`, `vectorstore` | parsing, chunking, search, the local and Pinecone stores |
+| `src/eka/generation`, `cache`, `security` | grounded answers, the answer cache, sanitising |
+| `src/eka/api`, `auth`, `observability` | the service, sign-in, audit, metrics, tracing |
+| `src/eka/evals` | the evaluation harness |
+| `corpus/` | the synthetic company, with ground truth for every planted trap |
+| `deploy/` | production compose file and proxy configuration |

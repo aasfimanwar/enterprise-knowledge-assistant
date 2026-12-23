@@ -50,7 +50,10 @@ down. Read `README.md` (phase table), `DECISIONS.md` (ADR-001 to 024), `docs/arc
 | 4 API, auth, ACL, Pinecone | 4a auth, 4b query API, 4c generation and streaming: done and verified (457 tests pass in the verify container, last commit `c5828b6`). 4d Pinecone adapter built and tested offline, manual parity run pending (`docs/pinecone-parity.md`). 4e `api` + Redis in compose and the CI smoke built (first CI run pending). |
 | 5 Semantic cache | Built, ADR-025. Calibrated: no safe threshold exists with bge-small (0 of 42 paraphrases), so no threshold file is committed and the cache is exact-match only |
 | 6 Connectors | Built, ADR-026: SharePoint (Graph, mock server), S3 (SeaweedFS), SFTP, SMB. Listed 208 documents from all four test servers in compose (2026-12-19). **Open:** the manual `connectors` workflow has never run; no live SharePoint tenant |
-| 7 to 10 | Not started (observability and audit; security; delivery; documentation) |
+| 7 Observability | Built, ADR-027: hash-chained audit trail, metrics, tracing to Langfuse, shadow cost, `eka loadtest`. **Open:** run `eka loadtest` against the lite service and record the figures in RESULTS.md |
+| 8 Security | Built, ADR-028: sanitiser measured on the planted traps, answer cleaner, headers, pinned actions, weekly audit. **Open:** re-run the lite retrieval eval and compare with RESULTS.md (the index is now sanitised) |
+| 9 Delivery | Built, ADR-029 **proposed**: `deploy/`, offline-signed demo tokens. Nothing deployed. **Needs you:** host, domain, which users get tokens |
+| 10 Documentation | Done: README, architecture sections 9 to 14, `docs/decisions.md`, `docs/interview-notes.md`, `docs/security.md`, `docs/deploy.md` |
 
 Key numbers (LITE, golden v2, dev split of 157 cases, all in `RESULTS.md`): hybrid recall@5 0.967,
 MRR@10 0.932, nDCG@10 0.874, recall@1 0.898, zero access leaks across 78 deny-sweep queries,

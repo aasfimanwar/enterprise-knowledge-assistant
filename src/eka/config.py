@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     oidc_issuer: str | None = None
     oidc_audience: str = "eka-api"
     oidc_jwks_uri: str | None = None
+    # A key set stored in a file instead of fetched: for tokens signed offline (ADR-029).
+    oidc_jwks_file: Path | None = None
     dev_issuer: bool = False
     dev_issuer_token_ttl_s: int = 900
     # Query service (ADR-021).
@@ -61,6 +63,17 @@ class Settings(BaseSettings):
     rate_limit_per_min: int = 20
     rate_burst: int = 5
     max_concurrent_queries: int = 2
+    # The interactive API docs (/docs, /openapi.json): development only.
+    api_docs: bool = False
+    # Observability (ADR-027). Everything is off unless configured.
+    audit_enabled: bool = True
+    audit_dir: Path = Path("data/audit")
+    metrics_enabled: bool = False
+    tracing: Literal["off", "langfuse", "console"] = "off"
+    langfuse_host: str = "https://cloud.langfuse.com"
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_project_id: str | None = None
     # Semantic cache (ADR-025). Used only when generation is on.
     cache: Literal["off", "memory", "redis"] = "off"
     cache_ttl_s: int = 3600

@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from eka import __version__
 from eka.api.security import RateLimiter
 from eka.auth.dev_issuer import DevIssuer
 from eka.auth.jwks import AuthUnavailableError
@@ -25,7 +26,9 @@ from eka.generation.threshold import ThresholdError, load_threshold
 from eka.llm.budget import RequestBudget
 from eka.llm.config import LLM_CONFIG, load_llm_config
 from eka.llm.factory import MissingKeyError, build_client
+from eka.observability.telemetry import Telemetry, build_telemetry
 from eka.principals import Directory, load_directory
+from eka.security.output import default_cleaner
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +46,7 @@ class Runtime:
     cache: SemanticCache | None = None
     #: The source of truth for document versions and access lists (used by the cache).
     state: Any | None = None
+    telemetry: Telemetry = field(default_factory=Telemetry)
     generation_mode: str = "off"
     embedder_model: str = ""
     problems: list[str] = field(default_factory=list)
@@ -58,6 +62,7 @@ class Runtime:
         generation_ok = self.generation_mode == "off" or self.answerer is not None
         return (
             not self.problems
+            and self.telemetry.audit_problem() is None
             and self.verifier is not None
             and self.retriever is not None
             and generation_ok
@@ -108,6 +113,10 @@ def build_runtime(settings: Settings) -> Runtime:
         state = retriever_state(retriever)
         cache = build_cache(settings, embedder)
 
+    telemetry, telemetry_problems = build_telemetry(settings, __version__)
+    problems.extend(telemetry_problems)
+    closers.append(lambda: getattr(telemetry.tracer, "shutdown", lambda: None)())
+
     for problem in problems:
         log.error("not ready: %s", problem)
     return Runtime(
@@ -121,6 +130,7 @@ def build_runtime(settings: Settings) -> Runtime:
         answerer=answerer,
         cache=cache,
         state=state,
+        telemetry=telemetry,
         generation_mode=settings.generation_mode,
         embedder_model=embedder.model_name if embedder is not None else "",
         problems=problems,
@@ -185,4 +195,6 @@ def _build_answerer(
     except (ThresholdError, MissingKeyError, ValueError, OSError) as exc:
         problems.append(f"generation: {exc}")
         return None
-    return GroundedAnswerer(client, llm.generator, threshold=threshold.threshold)
+    return GroundedAnswerer(
+        client, llm.generator, threshold=threshold.threshold, cleaner=default_cleaner()
+    )

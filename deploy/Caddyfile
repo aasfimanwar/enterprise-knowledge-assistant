@@ -1,0 +1,29 @@
+# The only thing on the public internet. It gets and renews the TLS certificate by itself and
+# passes requests to the API, which is not reachable any other way.
+{$EKA_DOMAIN} {
+	# Things that exist for the operator, never for visitors.
+	@private path /metrics /metrics/* /dev-issuer /dev-issuer/* /docs /docs/* /redoc /openapi.json
+	respond @private 404
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# The API refuses large bodies as well; this stops them before they get that far.
+	request_body {
+		max_size 64KB
+	}
+
+	reverse_proxy api:8000 {
+		# Answers stream as they are written; do not hold them back to batch them.
+		flush_interval -1
+		header_up X-Forwarded-Proto {scheme}
+	}
+
+	# Caddy replaces the Authorization and Cookie headers with REDACTED in these logs.
+	log {
+		output stdout
+		format json
+	}
+}

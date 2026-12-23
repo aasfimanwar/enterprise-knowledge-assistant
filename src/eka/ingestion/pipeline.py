@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Any
@@ -27,6 +28,7 @@ from eka.embedding.base import Embedder
 from eka.ingestion.chunking import ChunkConfig, chunk_document, embed_text
 from eka.ingestion.parsers import parse_document
 from eka.ingestion.state import StateDb, utcnow
+from eka.security.sanitize import Sanitiser
 from eka.vectorstore.base import IndexSpec, VectorRecord, VectorStore
 
 log = logging.getLogger(__name__)
@@ -65,12 +67,16 @@ def make_parent_id(doc_id: str, key: str, text: str) -> str:
     return hashlib.sha256(f"{doc_id}|{key}|{sha256_hex(text.encode())}".encode()).hexdigest()[:32]
 
 
-def _meta_hash(item: SourceItem, cfg: ChunkConfig, embedder_model: str) -> str:
+def _meta_hash(
+    item: SourceItem, cfg: ChunkConfig, embedder_model: str, sanitiser_fingerprint: str = ""
+) -> str:
     data = item.model_dump(mode="json", exclude={"last_modified"})
     data["acl"] = sorted(item.acl)
     data["_chunking"] = cfg.fingerprint
     data["_embedder"] = embedder_model
     data["_schema"] = INGEST_SCHEMA_VERSION
+    if sanitiser_fingerprint:  # absent, so that an unsanitised index keeps its old hashes
+        data["_sanitiser"] = sanitiser_fingerprint
     return sha256_hex(json.dumps(data, sort_keys=True).encode())
 
 
@@ -88,6 +94,11 @@ class IngestReport:
     chunks_deleted: int = 0
     failures: list[tuple[str, str, str]] = field(default_factory=list)
     near_duplicates: list[tuple[str, str, int]] = field(default_factory=list)
+    #: What the sanitiser changed in documents indexed in this run (not the unchanged ones).
+    redactions: Counter[str] = field(default_factory=Counter)
+    injections: Counter[str] = field(default_factory=Counter)
+    invisible_removed: int = 0
+    sanitised_documents: list[str] = field(default_factory=list)
 
 
 class IngestPipeline:
@@ -98,12 +109,14 @@ class IngestPipeline:
         embedder: Embedder,
         state: StateDb,
         chunk_config: ChunkConfig | None = None,
+        sanitiser: Sanitiser | None = None,
     ) -> None:
         self.connector = connector
         self.store = store
         self.embedder = embedder
         self.state = state
         self.cfg = chunk_config or ChunkConfig()
+        self.sanitiser = sanitiser
 
     # ------------------------------------------------------------------ public
 
@@ -136,7 +149,12 @@ class IngestPipeline:
             self._fail(item, "read", str(exc), report)
             return
         content_hash = sha256_hex(data)
-        meta_hash = _meta_hash(item, self.cfg, self.embedder.model_name)
+        meta_hash = _meta_hash(
+            item,
+            self.cfg,
+            self.embedder.model_name,
+            self.sanitiser.fingerprint if self.sanitiser else "",
+        )
         prev = self.state.get_doc(doc_id)
         if (
             prev is not None
@@ -151,6 +169,13 @@ class IngestPipeline:
         except ParseError as exc:
             self._fail(item, "parse", str(exc), report)
             return
+        if self.sanitiser is not None:
+            parsed, found = self.sanitiser.document(parsed, item.uri)
+            if found.changed:
+                report.redactions.update(found.redactions)
+                report.injections.update(found.injections)
+                report.invisible_removed += found.invisible_removed
+                report.sanitised_documents.append(item.uri)
         try:
             self._index_document(item, parsed, content_hash, meta_hash, prev, report)
         except Exception as exc:  # noqa: BLE001  one bad document must not stop the run

@@ -20,4 +20,8 @@ data/*
 .cache/
 .idea/
 .vscode/
+
+# Signing keys for demo tokens: the private half must never be committed.
+secrets/
+*.pem
 eka-handoff.zip

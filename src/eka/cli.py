@@ -8,6 +8,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from eka.config import Settings, load_profile
 from eka.connectors.base import Connector, ConnectorError
@@ -19,6 +20,12 @@ from eka.evals.cli import add_eval_parser, cmd_eval
 from eka.ingestion.chunking import STRATEGIES, ChunkConfig
 from eka.ingestion.pipeline import IngestPipeline
 from eka.ingestion.state import StateDb
+from eka.observability.cli import (
+    add_observability_parsers,
+    cmd_audit,
+    cmd_auth,
+    cmd_loadtest,
+)
 from eka.principals import load_directory, principals_for
 from eka.retrieval.factory import DEFAULT_RETRIEVER, RETRIEVER_CHOICES, build_retriever
 from eka.sysinfo import peak_memory_mib
@@ -27,6 +34,8 @@ from eka.vectorstore.cli import add_pinecone_parser, cmd_pinecone
 from eka.vectorstore.qdrant_local import QdrantLocalStore
 
 PROFILE_CHOICES = ("lite", "full", "hashing")
+log = logging.getLogger(__name__)
+
 DEFAULT_CORPUS = Path("corpus/synthetic")
 
 
@@ -118,6 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_eval_parser(sub, _add_common)
     add_pinecone_parser(sub, _add_common)
     add_connectors_parser(sub, add_source_flags)
+    add_observability_parsers(sub, _add_common)
     return parser
 
 
@@ -195,6 +205,51 @@ def _connectors(args: argparse.Namespace, corpora: list[Path]) -> list[tuple[str
     return [(args.source_name or args.origin, connector)]
 
 
+def _sanitiser() -> Any:
+    """The sanitiser the policy in config/security.yaml asks for, or None if it is switched off."""
+    from eka.security.policy import load_security_policy
+    from eka.security.sanitize import Sanitiser
+
+    policy = load_security_policy()
+    return Sanitiser(policy) if policy.sanitise_on_ingest else None
+
+
+def _audit_ingest(args: argparse.Namespace, label: str, report: Any, state: StateDb) -> None:
+    """One audit record per ingest run: what changed in the index, and the index's new version."""
+    from eka.api.audit import emit_event
+    from eka.config import Settings
+    from eka.observability.audit import AuditLog
+    from eka.observability.telemetry import Telemetry
+
+    try:
+        settings = Settings()
+        if not settings.audit_enabled:
+            return
+        telemetry = Telemetry(audit=AuditLog(settings.audit_dir, stream="cli"))
+    except (OSError, ValueError):
+        # The run already succeeded; an unusable audit setup must not turn that into a failure.
+        log.warning("audit log could not be opened; this ingest run is not recorded")
+        return
+    emit_event(
+        "ingest",
+        telemetry,
+        run_id=report.run_id,
+        origin=args.origin,
+        source=label,
+        profile=args.profile,
+        seen=report.seen,
+        added=report.added,
+        updated=report.updated,
+        unchanged=report.unchanged,
+        deleted=report.deleted,
+        failed=report.failed,
+        redactions=dict(report.redactions),
+        injections_removed=dict(report.injections),
+        sanitised_documents=len(report.sanitised_documents),
+        index_version=state.index_version(),
+    )
+
+
 def cmd_ingest(args: argparse.Namespace) -> int:
     corpora = args.corpus or [DEFAULT_CORPUS]
     index_dir, state_path = index_paths(args.data_dir, args.profile)
@@ -209,9 +264,12 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     state = StateDb(state_path)
     started = time.perf_counter()
     try:
+        sanitiser = _sanitiser()
         for label, connector in _connectors(args, corpora):
             try:
-                report = IngestPipeline(connector, store, embedder, state, cfg).run()
+                report = IngestPipeline(
+                    connector, store, embedder, state, cfg, sanitiser=sanitiser
+                ).run()
             except ConnectorError as exc:
                 # Nothing was changed: a source that cannot be listed in full is never half-applied.
                 print(f"[{label}] connector error, index left as it was: {exc}", file=sys.stderr)
@@ -220,6 +278,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
                 close = getattr(getattr(connector, "fs", None), "close", None)
                 if close is not None:
                     close()
+            _audit_ingest(args, label, report, state)
             print(
                 f"[{label}] seen={report.seen} added={report.added} "
                 f"updated={report.updated} unchanged={report.unchanged} "
@@ -228,6 +287,13 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             )
             for uri, stage, error in report.failures:
                 print(f"  failed {uri} at {stage}: {error[:120]}")
+            if report.sanitised_documents:
+                print(
+                    f"  sanitised {len(report.sanitised_documents)} documents: "
+                    f"personal data replaced {dict(report.redactions)}; "
+                    f"instruction-like text removed {dict(report.injections)}; "
+                    f"invisible characters removed {report.invisible_removed}"
+                )
         print(
             f"superseded flags changed: {report.superseded_changes}; "
             f"near-duplicate pairs: {len(report.near_duplicates)}"
@@ -333,6 +399,9 @@ def main(argv: list[str] | None = None) -> int:
         "eval": cmd_eval,
         "pinecone": cmd_pinecone,
         "connectors": cmd_connectors,
+        "audit": cmd_audit,
+        "auth": cmd_auth,
+        "loadtest": cmd_loadtest,
     }
     return handlers[args.command](args)
 

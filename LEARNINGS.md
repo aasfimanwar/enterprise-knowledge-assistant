@@ -80,3 +80,35 @@ when floating point and ties are involved. Dense retrieval now rounds scores, br
 and widens the fetch past a tie group. A second finding from the same work: a value can legitimately
 appear in two documents with different access lists, so leak tests must check the document a chunk
 came from, not search for the value.
+
+## 2026-12-15: a bad score was a parser bug, and the first guess was wrong
+
+The first live generation run scored badly: three answers, no citations on two of them. The first
+explanation offered, answers cut off by the output limit, was wrong; the answers were complete. The
+model cites several passages as `[1, 2, 3]` and the parser read only `[1]`. Separately, the same
+run's HTTP 403 "error code 1010" was not a bad key: Cloudflare, in front of the model provider,
+refuses Python's default `User-Agent`. And the judge model named in the config had been shut down
+four months earlier. Lesson: before explaining a result, read the raw outputs and the raw error;
+before first calling a provider, check its deprecation page. All three were found in minutes once
+looked at directly.
+
+## 2026-12-17: a half-finished listing can delete a whole index
+
+The ingestion pipeline treats every document a connector did not list as deleted. A connector that
+returns what it has so far, because one call failed, would therefore wipe the rest. Every connector
+now builds its complete listing first and raises on any failure, and a test cuts the connection
+partway and asserts the index is unchanged. Related: the test for manifest paths found that
+`./a.txt` and `a.txt` passed as different files, which let one file be listed twice with different
+access lists. Paths now have exactly one accepted spelling.
+
+## 2026-12-20: three things the security work found by measuring
+
+A "retrieval regression" after sanitising turned out to be the control working: the planted fact
+that stopped being found relied on the poisoned page, which no longer matched the question it was
+written to hijack. Treat a regression in a test about an attack with suspicion in both directions.
+A first rule for "ignore the previous instructions" would also have removed ordinary revision text
+("ignore the previous guidelines; the new policy applies"); negative examples written before the
+rule was final caught it. And the audit trail's first design shared one hash chain between the API
+and the command line, which would have corrupted it the first time both wrote; each writer now has
+its own chain. A dependency audit run for the first time found 30 advisories in one transitive
+package; it is now a weekly job.

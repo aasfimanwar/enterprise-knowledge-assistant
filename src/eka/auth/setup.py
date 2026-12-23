@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -34,6 +35,18 @@ def build_auth(
         ), issuer
     if not settings.oidc_issuer:
         raise AuthConfigError("set EKA_OIDC_ISSUER (or EKA_DEV_ISSUER=1 for local development)")
+    if settings.oidc_jwks_file is not None:
+        try:
+            static = json.loads(settings.oidc_jwks_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise AuthConfigError(
+                f"cannot read the key set {settings.oidc_jwks_file}: {exc}"
+            ) from exc
+        return TokenVerifier(
+            issuer=settings.oidc_issuer,
+            audience=settings.oidc_audience,
+            jwks=JwksCache(lambda: static),
+        ), None
     jwks_uri = settings.oidc_jwks_uri or discover_jwks_uri(settings.oidc_issuer, get)
     cache = JwksCache(lambda: get(jwks_uri))
     verifier = TokenVerifier(

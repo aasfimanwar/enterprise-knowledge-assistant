@@ -12,7 +12,7 @@ import math
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from typing import Any
 from urllib.parse import urlparse
 
@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from eka import __version__
 from eka.api import audit
-from eka.api.runtime import Runtime, build_runtime
+from eka.api.runtime import Runtime, build_runtime, retriever_state
 from eka.api.schemas import (
     ChunkOut,
     CitationOut,
@@ -59,6 +59,19 @@ def _error(request: Request, status: int, code: str, headers: dict[str, str] | N
     return JSONResponse(body, status_code=status, headers=headers)
 
 
+#: Sent on every response. The service returns JSON and a few plain-text pages, so nothing here
+#: has to allow scripts, frames or other origins. (Strict-Transport-Security is the proxy's job:
+#: only it knows whether the connection arrived over TLS.)
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+
+
 def create_app(settings: Settings | None = None, runtime: Runtime | None = None) -> FastAPI:
     """Build the API. ``runtime`` is injectable so tests can supply their own index and users."""
     settings = settings or Settings()
@@ -69,13 +82,23 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         if app.state.runtime is None:
             app.state.runtime = build_runtime(settings)
             _mount_dev_issuer(app, app.state.runtime)
+            _record_start(app.state.runtime, profile.name)
         try:
             yield
         finally:
             if app.state.runtime is not None:
                 app.state.runtime.close()
 
-    app = FastAPI(title="Enterprise Knowledge Assistant", version=__version__, lifespan=lifespan)
+    app = FastAPI(
+        title="Enterprise Knowledge Assistant",
+        version=__version__,
+        lifespan=lifespan,
+        # The interactive docs load scripts from a public CDN and describe every route to anyone;
+        # they are for development (EKA_API_DOCS=1), not for a public address.
+        docs_url="/docs" if settings.api_docs else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if settings.api_docs else None,
+    )
     app.state.runtime = runtime
     if runtime is not None:
         _mount_dev_issuer(app, runtime)
@@ -90,7 +113,8 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         request.state.request_id = uuid.uuid4().hex
         response = await call_next(request)
         response.headers["X-Request-ID"] = request.state.request_id
-        response.headers["X-Content-Type-Options"] = "nosniff"
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
         if request.url.path.startswith("/v1/"):
             response.headers["Cache-Control"] = "no-store"
         return response
@@ -119,11 +143,13 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
             raise ApiError(503, "auth_unavailable")
         token = bearer_token(request.headers.get("authorization"))
         if token is None:
+            _auth_rejected(rt, request, "missing_token")
             raise ApiError(401, "missing_token", {"WWW-Authenticate": "Bearer"})
         try:
             return rt.verifier.verify(token)
         except AuthError as exc:
             log.info("rejected token: %s", exc.reason)
+            _auth_rejected(rt, request, "invalid_token")
             raise ApiError(
                 401, "invalid_token", {"WWW-Authenticate": 'Bearer error="invalid_token"'}
             ) from None
@@ -148,7 +174,17 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
             return JSONResponse({"status": "starting"}, status_code=503)
         if rt.ready:
             return JSONResponse({"status": "ready", "retriever": rt.retriever_name})
-        return JSONResponse({"status": "not_ready", "problems": rt.problems}, status_code=503)
+        problems = [*rt.problems, *filter(None, [rt.telemetry.audit_problem()])]
+        return JSONResponse({"status": "not_ready", "problems": problems}, status_code=503)
+
+    @app.get("/metrics", include_in_schema=False)
+    def metrics(request: Request) -> Response:
+        rt: Runtime | None = request.app.state.runtime
+        if rt is None or not rt.telemetry.metrics_enabled:
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        return Response(
+            rt.telemetry.metrics.render(), media_type="text/plain; version=0.0.4; charset=utf-8"
+        )
 
     @app.get("/v1/whoami", response_model=WhoAmI)
     def whoami(identity: Identity = Depends(identity_dep)) -> WhoAmI:  # noqa: B008
@@ -170,17 +206,60 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         rt: Runtime = request.app.state.runtime
         request_id: str = request.state.request_id
         started = time.perf_counter()
+        tel = rt.telemetry
+        root = tel.tracer.start(
+            "eka.query",
+            **{
+                "eka.request_id": request_id,
+                "eka.subject_hash": tel.pseudonym(identity.subject),
+                "eka.retriever": rt.retriever_name,
+                "langfuse.user.id": tel.pseudonym(identity.subject),
+            },
+        )
+
+        @contextmanager
+        def stage(name: str) -> Iterator[Any]:
+            began = time.perf_counter()
+            child = root.child(f"eka.{name}")
+            try:
+                yield child
+            except BaseException as exc:
+                child.end(error=type(exc).__name__)
+                raise
+            else:
+                child.end()
+            finally:
+                tel.metrics.observe("eka_stage_seconds", time.perf_counter() - began, stage=name)
 
         def done(outcome: str, **extra: Any) -> None:
+            latency_ms = (time.perf_counter() - started) * 1000
             audit.emit(
                 request_id=request_id,
                 subject=identity.subject,
                 outcome=outcome,
-                latency_ms=(time.perf_counter() - started) * 1000,
+                latency_ms=latency_ms,
                 question=body.question,
                 retriever=rt.retriever_name,
+                telemetry=tel,
                 **extra,
             )
+            tel.metrics.inc("eka_requests_total", outcome=outcome)
+            tel.metrics.observe("eka_request_seconds", latency_ms / 1000)
+            details = extra.get("extra") or {}
+            root.set(
+                **{
+                    "eka.outcome": outcome,
+                    "eka.latency_ms": round(latency_ms, 1),
+                    "eka.cache.kind": details.get("cache"),
+                    "eka.chunks_shown": len(extra.get("shown_chunk_ids") or []),
+                    "eka.template_sha": details.get("prompt_sha"),
+                    "eka.shadow_cost_usd": details.get("shadow_cost_usd"),
+                    "gen_ai.request.model": details.get("model"),
+                    "gen_ai.usage.input_tokens": details.get("input_tokens"),
+                    "gen_ai.usage.output_tokens": details.get("output_tokens"),
+                }
+            )
+            root.end(error=outcome if outcome.startswith("error") else None)
 
         retriever = rt.retriever
         if not rt.ready or retriever is None:
@@ -205,7 +284,11 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
                     threshold=rt.answerer.threshold,
                     top_k=body.top_k,
                 )
-                hit = _from_cache(rt, scope, body.question, identity.principals, request_id)
+                with stage("cache_lookup"):
+                    hit = _from_cache(rt, scope, body.question, identity.principals, request_id)
+            tel.metrics.inc(
+                "eka_cache_lookups_total", result="miss" if hit is None else str(hit.cache)
+            )
             if hit is not None:
                 ids = [c.chunk_id for c in hit.retrieval.chunks]
                 done("ok", chunk_ids=ids, shown_chunk_ids=ids, extra={"cache": hit.cache})
@@ -225,12 +308,14 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
             "accept", ""
         )
         answered: GroundedAnswer | None = None
+        gen_span: Any = None
+        gen_started = 0.0
         events: Iterator[tuple[str, str | GroundedAnswer]] | None = None
         first: tuple[str, str | GroundedAnswer] | None = None
         keep_slot = False  # a stream holds its slot until it ends
         try:
             try:
-                with rt.lock:
+                with stage("retrieve"), rt.lock:
                     result = retriever.retrieve(body.question, identity.principals, body.top_k)
             except Exception:
                 log.exception("retrieval failed")
@@ -242,14 +327,21 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
                     if streaming:
                         # Opening the stream and reading its first event happen before any
                         # response header is sent, so a rate limit is still a clean 429.
-                        events = rt.answerer.answer_stream(
-                            body.question, result.chunks, result.evidence_score
-                        )
-                        first = next(events)
+                        gen_started = time.perf_counter()
+                        gen_span = root.child("eka.generate")
+                        try:
+                            events = rt.answerer.answer_stream(
+                                body.question, result.chunks, result.evidence_score
+                            )
+                            first = next(events)
+                        except BaseException as exc:
+                            gen_span.end(error=type(exc).__name__)
+                            raise
                     else:
-                        answered = rt.answerer.answer(
-                            body.question, result.chunks, result.evidence_score
-                        )
+                        with stage("generate"):
+                            answered = rt.answerer.answer(
+                                body.question, result.chunks, result.evidence_score
+                            )
                 except (RateLimitedError, BudgetExceededError) as exc:
                     wait = getattr(exc, "retry_after", None) or 60
                     done("error:generation_rate_limited", chunk_ids=retrieved_ids)
@@ -267,6 +359,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         chunks = _chunks_out(result.chunks)
         if result.acl_dropped:
             log.error("access re-check removed %d chunk(s)", result.acl_dropped)
+            tel.metrics.inc("eka_acl_recheck_removed_total", float(result.acl_dropped))
         ids = [c.chunk_id for c in chunks]
 
         def finish(final: GroundedAnswer | None, ttft_ms: float | None = None) -> QueryResponse:
@@ -284,6 +377,20 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
                     "streamed": streaming,
                     "ttft_ms": None if ttft_ms is None else round(ttft_ms, 1),
                 }
+                usage = final.response
+                in_tok = usage.input_tokens if usage else None
+                out_tok = usage.output_tokens if usage else None
+                cost = tel.pricing.cost(final.model, in_tok, out_tok) if tel.pricing else None
+                extra.update(
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    shadow_cost_usd=None if cost is None else round(cost, 6),
+                )
+                for direction, count in (("input", in_tok), ("output", out_tok)):
+                    if count:
+                        tel.metrics.inc("eka_generation_tokens_total", count, direction=direction)
+                if cost:
+                    tel.metrics.inc("eka_shadow_cost_usd_total", cost)
             done(
                 "ok" if final is None or not final.refused else f"refused:{final.refusal_reason}",
                 chunk_ids=ids + result.dropped_chunk_ids,
@@ -325,12 +432,18 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
                     item = next(events)
                 if final is None:
                     raise RuntimeError("the stream ended without a final answer")
+                gen_span.end()
+                tel.metrics.observe(
+                    "eka_stage_seconds", time.perf_counter() - gen_started, stage="generate"
+                )
                 yield _sse("done", finish(final, ttft).model_dump())
             except GeneratorExit:  # the client went away mid-answer
+                gen_span.end(error="client_closed")
                 done("client_closed", chunk_ids=ids, shown_chunk_ids=ids)
                 raise
             except Exception as exc:  # a failure after the first byte: say so in-band
                 log.error("stream failed: %s", type(exc).__name__)
+                gen_span.end(error=type(exc).__name__)
                 done("error:stream", chunk_ids=ids, shown_chunk_ids=ids)
                 yield _sse("error", {"error": "generation_unavailable", "request_id": request_id})
             finally:
@@ -365,6 +478,37 @@ def _from_cache(
     response.cache = kind
     response.usage = None  # no model call was made for this request
     return response
+
+
+def _auth_rejected(rt: Runtime, request: Request, reason: str) -> None:
+    """Record a refused token. The token itself, and the caller's address, are not kept."""
+    audit.emit_event(
+        "auth_rejected",
+        rt.telemetry,
+        request_id=getattr(request.state, "request_id", None),
+        reason=reason,
+        path=request.url.path,
+    )
+    rt.telemetry.metrics.inc("eka_auth_rejected_total")
+
+
+def _record_start(rt: Runtime, profile: str) -> None:
+    index_version = None
+    if rt.retriever is not None:
+        index_version = retriever_state(rt.retriever).index_version()
+    audit.emit_event(
+        "service_start",
+        rt.telemetry,
+        version=__version__,
+        profile=profile,
+        retriever=rt.retriever_name,
+        embedder=rt.embedder_model,
+        generation=rt.generation_mode,
+        cache=rt.cache is not None,
+        tracing=rt.telemetry.tracer.enabled,
+        index_version=index_version,
+        ready=rt.ready,
+    )
 
 
 def _sse(event: str, data: dict[str, Any]) -> bytes:

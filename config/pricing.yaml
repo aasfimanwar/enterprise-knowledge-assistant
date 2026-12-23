@@ -1,0 +1,18 @@
+# List prices in USD per million tokens, used only to estimate ("shadow") cost. Both models run on
+# free tiers today. Prices change: recheck against the provider before quoting a figure.
+checked: "2026-12-20"
+currency: USD
+models:
+  gemini-3.5-flash-lite:
+    input_per_mtok: 0.30
+    output_per_mtok: 2.50 # includes thinking tokens
+    note: >-
+      Google AI Studio list price, standard tier. Reported as retiring 2027-07-21; plan the move to
+      a successor before then.
+  openai/gpt-oss-120b:
+    input_per_mtok: 0.15
+    output_per_mtok: 0.75
+    note: >-
+      Groq. Sources disagree on the output price ($0.60 in LiteLLM's table, $0.75 in Groq's launch
+      announcement and a Nov 2026 gateway listing); the higher one is used. Confirm in the Groq
+      console.

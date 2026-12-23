@@ -13,6 +13,7 @@ from eka.embedding.hashing import HashingEmbedder
 from eka.ingestion.chunking import ChunkConfig
 from eka.ingestion.pipeline import IngestPipeline, IngestReport
 from eka.ingestion.state import StateDb
+from eka.security.sanitize import Sanitiser
 from eka.vectorstore.qdrant_local import QdrantLocalStore
 
 
@@ -81,9 +82,13 @@ class Stack:
         self.state = state or StateDb(None)
         self.cfg = cfg or ChunkConfig()
 
-    def run(self, connector: Connector | None = None) -> IngestReport:
+    def run(
+        self, connector: Connector | None = None, sanitiser: Sanitiser | None = None
+    ) -> IngestReport:
         connector = connector or LocalFilesConnector(self.root, source=self.source)
-        return IngestPipeline(connector, self.store, self.embedder, self.state, self.cfg).run()
+        return IngestPipeline(
+            connector, self.store, self.embedder, self.state, self.cfg, sanitiser=sanitiser
+        ).run()
 
     def close(self) -> None:
         self.store.close()

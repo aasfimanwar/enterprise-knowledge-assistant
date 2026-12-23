@@ -784,3 +784,144 @@ as Graph reports it.
 Defend it: a connector can only ever narrow what is indexed, never widen who may read it, and a
 half-finished listing can never delete anything.
 
+
+## ADR-027: Audit trail, metrics, tracing and cost estimates
+
+Status: built 2026-12-20, by the owner's instruction to batch phases. Not yet approved in the usual
+way. It carries out what ADR-021 and ADR-025 left for Phase 7, on the Langfuse backend chosen in ADR-008.
+
+**Decision.**
+- **Audit trail.** Every query, rejected token, service start and ingest run is written to
+  `data/audit/audit-<stream>-<date>.jsonl`: append-only lines, each carrying the SHA-256 of the line
+  before it, so a record that is changed, lost or reordered is found by `eka audit verify`. Each
+  writer (`api`, `cli`) has its own stream and chain, because two processes appending to one chain
+  would corrupt it. **What it cannot show:** records cut off the end of a file. Save the head hash
+  that `verify` prints somewhere the service cannot write, and pass it back with `--expect-head`.
+  Events hold hashes and ids, never question text, answers, passages or tokens. The audit folder not
+  being writable makes `/readyz` fail, so the service stops answering rather than answering
+  unrecorded; a single failed write is counted and logged and does not fail the request.
+- **Metrics.** In-process counters and histograms, shown at `GET /metrics` only when
+  `EKA_METRICS_ENABLED=1`. Labels are fixed words (outcome, cache result, stage); never a user, a
+  document or a question. Keep `/metrics` off the public address (ADR-029 does this at the proxy).
+- **Tracing.** OpenTelemetry to Langfuse, off unless `EKA_TRACING=langfuse` and its keys are set
+  (`uv sync --extra otel`). Spans carry ids, timings, counts, model name, token numbers, cost and a
+  keyed hash of the user id. The tracer refuses any attribute whose name contains words such as
+  question, answer, prompt, text, passage, token or secret, so a later edit cannot start sending
+  content to a third party by accident; there is no setting to turn content capture on. Langfuse is
+  addressed at `/api/public/otel/v1/traces` with either Basic auth (both keys) or Bearer plus the
+  project id, as its documentation allows.
+- **Cost.** `config/pricing.yaml` holds list prices; each answer's audit record and span carry an
+  estimate (tokens times price). Streamed answers report no tokens, so they carry no estimate. Prices
+  were checked on 2026-12-20: Gemini 3.5 Flash-Lite $0.30 in and $2.50 out per million tokens (Google
+  plans to retire it on 2027-07-21), `openai/gpt-oss-120b` on Groq $0.15 in and $0.75 out, where
+  sources disagree on the output price ($0.60 in one table) and the higher one is used. Both run on
+  free tiers now; the figure says what usage would cost, not what was paid.
+- **Load.** `eka loadtest` replays golden questions as the users the cases name and writes a JSON
+  report. It measures one deployment on one machine; record the profile and machine beside any figure.
+
+**Rejected.** Writing question text to the audit trail (a store of everything everyone asked);
+one shared chain for all writers (breaks under two processes); a content-capture switch for
+traces (the one setting that would undo the privacy rule); Prometheus client library (a dependency
+for a few counters).
+
+**Consequences.** `/readyz` now depends on the audit folder. `eka audit summary` totals outcomes and
+estimated cost from the files alone. The API's two-slot concurrency cap (ADR-021) applies to
+retrieval as well as generation: a load test above two concurrent requests sees 429 `busy`, which is
+the cap working, not rate limiting.
+
+Defend it: you can prove after the fact who asked what and what came back, without having stored
+what they asked.
+
+
+## ADR-028: Sanitising documents and answers
+
+Status: built 2026-12-20, by the owner's instruction to batch phases. Not yet approved in the usual
+way. It carries out what ADR-014 (personal data) and ADR-024 (the full injection suite) deferred to
+Phase 8.
+
+**Decision.** Three layers, none of which is trusted alone.
+- **Before indexing** (`config/security.yaml`): hidden characters are stripped; sentences that
+  address a model are removed; personal data of fixed shapes is replaced by `[REDACTED:kind]`. The
+  source file is untouched; only what is indexed changes. The rule set has a fingerprint that is
+  part of every document's change hash, so editing a rule re-indexes everything and nothing stale
+  survives.
+- **At the prompt**: hidden characters are stripped from passages, titles and the question; a
+  passage cannot close its own tag (already so); the model has no tools to misuse.
+- **On the answer**: images, HTML, links that are not web links, hidden characters and personal data
+  are removed, links not present in the sources are removed, citations must name real passages.
+
+**What is and is not caught** (measured on the planted traps, not assumed):
+- Personal data: all 33 planted emails, National Insurance numbers, mobile numbers and dates of
+  birth were replaced, to the unit, with no change to any other document. Names are not found.
+  Landlines are left alone because documents carry company numbers. Role mailboxes on a company
+  domain (`config/security.yaml`) are kept so that "who do I email?" still works; an address not on
+  the list is redacted, which is the safe direction to fail.
+- Instructions: three of the four visible planted payloads are removed. The fourth, a wrong
+  assembly point in speaker notes, is a false fact and cannot be told from a true one by any text
+  rule; it stays in the index and the test records it as a known gap. Payloads in places the parsers
+  never read never reach the index.
+- A rule that matched ordinary revision text ("ignore the previous guidelines; the new policy
+  applies") would have cost availability, so the ignore-instructions rule needs a model-directed
+  word in the same sentence. Zero false positives on the corpus, and negative tests for it.
+- Retrieval of the planted facts is unchanged, except the poisoned page no longer answers the
+  password question it was written to hijack. That is the control working, and the test says so.
+
+**Also done.** Security headers on every response; interactive API docs off unless
+`EKA_API_DOCS=1`; GitHub Actions pinned to commit hashes (a test fails on an unpinned one); Dependabot
+for actions, locked packages and base images; a weekly vulnerability audit of the lockfile (it found
+`filelock` 4.2.10, now 4.7.0); the api container drops all Linux capabilities and cannot gain more.
+
+**Rejected.** Removing every email (breaks "who do I contact?"); redacting names with a model (a
+second model deciding what the first may see); blocking whole documents that trip a rule (one
+sentence should not hide a policy); relying on the prompt alone to resist injection.
+
+**Consequences.** Run `eka ingest` after pulling this change: every document re-indexes once. Re-run
+the retrieval eval on the `lite` profile and compare with RESULTS.md before relying on the
+sanitised index. The generation eval now measures answers after the cleaner, as production would.
+
+Defend it: each layer assumes the one before it failed.
+
+
+## ADR-029: Demo hosting and sign-in
+
+Status: **proposed, not decided.** Built so that you can decide quickly. Nothing has been deployed;
+the choices that need your confirmation are marked.
+
+**Context.** The brief calls for a free demo host. A demo means strangers send questions, so
+sign-in must be real (the development issuer hands a token to anyone who asks) and the model quota
+must be protected.
+
+**Proposed.**
+- **Host (you confirm): Oracle Cloud Always Free Arm VM.** Checked 2026-12-20. Hugging Face Docker
+  Spaces now need a paid plan; Cloud Run scales to zero but our audit trail, index and Redis assume
+  files and a long-lived process; Oracle's allowance was cut to 2 cores and 12 GB in June 2026, needs
+  a card, and can reclaim idle machines. It is still the one free option that runs this stack as
+  built. If you would rather not give a card, the fallback is to run it on your own machine and
+  show it by screen recording; nothing in the code changes.
+- **Sign-in (you confirm): tokens signed offline.** `eka auth keygen` makes a key pair;
+  `eka auth mint` signs a token for one directory user with a life of 60 seconds to 7 days. The
+  server has only the public key set (`EKA_OIDC_JWKS_FILE`) and no endpoint that issues tokens, so a
+  stolen server cannot mint access. The cost: no revocation list. Keep lifetimes short; to cut
+  everyone off at once, replace the key set. A real identity provider is a later swap of two
+  settings (`EKA_OIDC_ISSUER`, `EKA_OIDC_JWKS_URI`), not a code change.
+- **TLS and exposure: Caddy.** One public door (80/443); the API and Redis publish nothing. The
+  proxy answers 404 for `/metrics`, `/dev-issuer`, `/docs` and `/openapi.json`, adds
+  Strict-Transport-Security, caps bodies at 64 KB and does not compress (it would hold back streamed
+  words). `deploy/docker-compose.prod.yml` also drops all capabilities from the proxy except the one
+  it needs to bind low ports.
+- **Images.** The VM can build its own (it is arm64, as are the base images and wheels this needs).
+  A tag push also publishes a multi-architecture image with provenance and an SBOM
+  (`release.yml`), if you prefer to pull.
+
+**Checked.** Compose files parse and the exposure rules are tests (`test_prod_deploy`); the
+Caddyfile validates with Caddy 2.11.9; tokens signed offline are verified by the real verifier and
+forged, expired and wrong-audience ones are refused (`test_offline_issuer`).
+
+**Not checked.** Any deployment; the release workflow (its action versions are new to me and their
+inputs were not run); Let's Encrypt issuance; Oracle's current terms.
+
+**Risks to read before saying yes.** Model providers see the passages a user is allowed to read; on
+a free tier that may include use for product improvement, so use the synthetic corpus only.
+Anyone holding a token can spend the shared model quota; the per-user limit and short lifetimes are
+the only brakes.
+

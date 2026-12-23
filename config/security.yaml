@@ -1,0 +1,37 @@
+# What is removed from documents before they are indexed, and from answers before they are
+# returned (ADR-028). Changing anything here changes every document's fingerprint, so the next
+# ingest re-indexes everything.
+sanitise_on_ingest: true
+sanitise_answers: true
+redact:
+  kinds: [email, phone, national_insurance, date_of_birth, iban, card]
+  # An address is kept only if it is a role mailbox on a company domain. Everything else
+  # (personal addresses, first.last@company) is replaced by a marker.
+  company_domains: [fernhill.example]
+  role_mailboxes:
+    - dpo
+    - privacy
+    - security
+    - helpdesk
+    - support
+    - it
+    - hr
+    - payroll
+    - finance
+    - legal
+    - facilities
+    - reception
+    - info
+    - compliance
+    - operations
+    - engineering
+    - procurement
+    - recruitment
+    - careers
+    - accounts
+    - admin
+    - servicedesk
+    - noreply
+    - no-reply
+injection:
+  enabled: true

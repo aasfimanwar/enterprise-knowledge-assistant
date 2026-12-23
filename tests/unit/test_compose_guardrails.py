@@ -80,6 +80,13 @@ def test_the_cli_plus_one_connector_fits_the_wsl_budget(connector: str) -> None:
     assert _total_for({"tools", connector}) <= WSL_BUDGET_MIB
 
 
+def test_the_api_runs_without_extra_privileges() -> None:
+    api = _services()["api"]
+    assert api.get("cap_drop") == ["ALL"]
+    assert "no-new-privileges:true" in api.get("security_opt", [])
+    assert not api.get("privileged") and not api.get("cap_add")
+
+
 def test_every_connector_profile_has_a_service() -> None:
     used = {p for svc in _services().values() for p in svc.get("profiles", [])}
     assert set(CONNECTORS) <= used

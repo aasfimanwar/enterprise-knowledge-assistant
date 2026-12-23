@@ -1,0 +1,29 @@
+name: dependency audit
+
+# New advisories appear without any change to this repository, so this also runs every week.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.11.32"
+
+jobs:
+  pip-audit:
+    name: known vulnerabilities in locked dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install uv
+        run: pip install --no-cache-dir "uv==${UV_VERSION}"
+      - name: Export the lockfile and audit it
+        run: |
+          uv export --frozen --no-hashes --all-extras --no-emit-project > requirements-audit.txt
+          uv tool run pip-audit==2.10.1 -r requirements-audit.txt --no-deps --disable-pip

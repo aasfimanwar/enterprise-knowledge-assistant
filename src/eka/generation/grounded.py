@@ -12,6 +12,8 @@ from pathlib import Path
 from eka.llm.base import ChatMessage, LLMClient, LLMError, LLMRequest, LLMResponse
 from eka.llm.config import ModelRole
 from eka.retrieval.baseline import RetrievedChunk
+from eka.security.invisible import strip_invisible
+from eka.security.output import AnswerCleaner
 
 PROMPT_NAME = "grounded-v1"
 PROMPT_PATH = Path(__file__).parent / "prompts" / f"{PROMPT_NAME}.md"
@@ -38,11 +40,18 @@ def load_prompt(path: Path = PROMPT_PATH) -> Prompt:
 
 
 def _attr(value: str) -> str:
-    return value.replace('"', "'").replace("\n", " ").replace("<", "(").replace(">", ")")
+    return (
+        strip_invisible(value)
+        .replace('"', "'")
+        .replace("\n", " ")
+        .replace("<", "(")
+        .replace(">", ")")
+    )
 
 
 def _body(text: str) -> str:
     # A document must not be able to close its own passage tag and write outside it.
+    text = strip_invisible(text)  # no hidden text: what the model reads is what a person can see
     return re.sub(r"</?\s*passage", "(passage", text, flags=re.IGNORECASE)
 
 
@@ -137,14 +146,16 @@ class GroundedAnswerer:
         role: ModelRole,
         prompt: Prompt | None = None,
         threshold: float | None = None,
+        cleaner: AnswerCleaner | None = None,
     ) -> None:
+        self.cleaner = cleaner
         self.client = client
         self.role = role
         self.prompt = prompt or load_prompt()
         self.threshold = threshold
 
     def build_request(self, question: str, passages: Sequence[RetrievedChunk]) -> LLMRequest:
-        user = f"{format_passages(passages)}\n\nQuestion: {question}"
+        user = f"{format_passages(passages)}\n\nQuestion: {strip_invisible(question)}"
         return LLMRequest(
             model=self.role.model,
             messages=(
@@ -194,6 +205,8 @@ class GroundedAnswerer:
             answer = self._refused("model_declined", passages)
             answer.request_key, answer.response = request.key(), response
             return answer
+        if self.cleaner is not None:
+            raw, _report = self.cleaner.clean(raw)
         source_text = "\n".join(p.text for p in passages)
         text, removed = scrub_links(raw, source_text)
         numbers, text = read_citations(text, len(passages))

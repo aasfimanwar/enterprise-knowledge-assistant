@@ -15,8 +15,12 @@ services:
     build:
       context: .
       args:
-        EXTRAS: "--extra ml"
+        EXTRAS: "--extra ml --extra otel"
     image: eka-api:dev
+    # The service needs nothing from the kernel beyond ordinary file and network use.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     environment:
       EKA_PROFILE: ${EKA_PROFILE:-lite}
       EKA_LOG_LEVEL: ${EKA_LOG_LEVEL:-INFO}
@@ -27,6 +31,14 @@ services:
       EKA_OIDC_AUDIENCE: ${EKA_OIDC_AUDIENCE:-eka-api}
       EKA_GENERATION_MODE: ${EKA_GENERATION_MODE:-off}
       EKA_CACHE: ${EKA_CACHE:-redis}
+      # Observability (ADR-027). Off unless set. Keys are only read when EKA_TRACING=langfuse.
+      EKA_METRICS_ENABLED: ${EKA_METRICS_ENABLED:-0}
+      EKA_TRACING: ${EKA_TRACING:-off}
+      EKA_LANGFUSE_HOST: ${EKA_LANGFUSE_HOST:-https://cloud.langfuse.com}
+      EKA_LANGFUSE_PUBLIC_KEY: ${EKA_LANGFUSE_PUBLIC_KEY:-}
+      EKA_LANGFUSE_SECRET_KEY: ${EKA_LANGFUSE_SECRET_KEY:-}
+      EKA_LANGFUSE_PROJECT_ID: ${EKA_LANGFUSE_PROJECT_ID:-}
+      EKA_AUDIT_DIR: /app/data/audit
       # Passed through only when set, and only needed with EKA_GENERATION_MODE=live.
       EKA_GEMINI_API_KEY: ${EKA_GEMINI_API_KEY:-}
     volumes:
@@ -99,6 +111,8 @@ services:
       # Read-only, so run records can carry the commit they were made at.
       - ./.git:/work/.git:ro
       - ./config:/app/config:ro
+      # Demo signing keys for `eka auth keygen|mint`. Create the folder first: mkdir secrets
+      - ./secrets:/work/secrets
     mem_limit: 2048m
 
   # ---- Phase 6: one test server per connector. Start one, then run the cli service:

@@ -29,6 +29,7 @@ from eka.llm.factory import MissingKeyError, live_client
 from eka.llm.record_replay import RecordReplayClient
 from eka.principals import load_directory
 from eka.retrieval.factory import DEFAULT_RETRIEVER, RETRIEVER_CHOICES, build_retriever
+from eka.security.output import default_cleaner
 from eka.vectorstore.base import IndexSpec
 from eka.vectorstore.qdrant_local import QdrantLocalStore
 
@@ -395,7 +396,9 @@ def _generation(
     generator = RecordReplayClient(live_gen, args.cassette, args.mode)
     judge = RecordReplayClient(live_judge, args.cassette, args.mode)
     if args.answerer == "grounded":
-        answerer = GroundedAnswerer(generator, llm.generator, threshold=tau)
+        answerer = GroundedAnswerer(
+            generator, llm.generator, threshold=tau, cleaner=default_cleaner()
+        )
     try:
         run = run_generation_eval(
             retriever,
