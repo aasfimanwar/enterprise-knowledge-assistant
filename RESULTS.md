@@ -158,6 +158,19 @@ appear in this file. LITE and FULL profile results are kept in separate tables a
 - Peak memory: 844 MiB
 - Notes: dev split only; intervals are bootstrap 95%. Strata with fewer than 10 cases (access_allowed, access_denied, adversarial, ambiguous, conflict, expired, injection, multi_hop, table_lookup, unanswerable) are too small to claim differences.
 
+### retrieval-lite-dev-20261223-223154-7a2aec1b51 (2026-12-23)
+- Git SHA: f8ee5db126e6
+- Profile: LITE
+- Config hash: 7a2aec1b51 (retriever=hybrid-v1, embedder=BAAI/bge-small-en-v1.5, candidate_pool=30, rrf_k=60, collapse_duplicates=True)
+- Dataset: golden-8538c6a5ba80, split dev (157 cases)
+- Retrieval: mrr@10 0.924 [0.885, 0.959] (n=137), ndcg@10 0.865 [0.827, 0.899] (n=137), recall@1 0.891 [0.839, 0.942] (n=137), recall@10 0.971 [0.945, 0.993] (n=137), recall@3 0.945 [0.909, 0.978] (n=137), recall@5 0.960 [0.931, 0.985] (n=137)
+- Stale or conflicting document in top 5: 0.114 [0.029, 0.229] (n=35)
+- Access leaks: 0 cases, 0 chunks, 0 in 78 deny-sweep queries (ACL re-check dropped 0)
+- Latency p50 / p95 / p99: total 82.0 / 173.2 / 215.0 ms (bm25_keyword_search 4.3 / 9.4 / 12.4 ms; dense_embed 11.4 / 41.1 / 55.3 ms; dense_vector_search_and_recheck 64.1 / 120.1 / 146.7 ms; fuse 0.8 / 1.4 / 5.2 ms)
+- Duplicate chunks collapsed after access filtering: 208
+- Peak memory: 357 MiB
+- Notes: dev split only; intervals are bootstrap 95%. Strata with fewer than 10 cases (access_allowed, access_denied, adversarial, ambiguous, conflict, expired, injection, multi_hop, table_lookup, unanswerable) are too small to claim differences.
+
 
 ## FULL runs
 
