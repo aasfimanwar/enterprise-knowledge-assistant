@@ -81,8 +81,12 @@ before the model**, so the model's own refusal matters and is not yet measured.
    say the judge is not calibrated. ADR-018 still needs the owner's decision.
 5. **Pinecone parity run (manual).** Follow `docs/pinecone-parity.md` and record the result in
    `RESULTS.md`. The adapter is built against API version `2026-04`; see ADR-023 "As built".
-6. **Check CI.** The first run of the one-command start job (`api` and Redis in compose) and the
-   manual `connectors` workflow (Actions, run workflow) have not happened yet. Fix what they show.
+6. **CI state (read from GitHub on 2026-12-24).** `ci` is green on `3efb049`: all five jobs, including
+   the one-command start (API and Redis in compose) and the LITE retrieval and leak gate. The weekly
+   `dependency audit` was failing because two advisories appeared after the first scan: `pypdf`
+   7.1.1 (fixed by upgrading to 7.4.2) and `pillow` 13.0.0 (no fix exists; accepted in
+   `docs/security.md` with a review date, guarded by tests). The manual `connectors` workflow has
+   not been run yet (Actions tab, run workflow).
 7. **Smoke-run findings.** Answers cite as `[1, 2]`; the parser now reads that. The three ambiguous
    cases get no US documents from retrieval, so they answer one region only. Do not tune on three cases.
 

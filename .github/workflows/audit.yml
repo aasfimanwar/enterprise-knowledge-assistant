@@ -26,4 +26,7 @@ jobs:
       - name: Export the lockfile and audit it
         run: |
           uv export --frozen --no-hashes --all-extras --no-emit-project > requirements-audit.txt
-          uv tool run pip-audit==2.10.1 -r requirements-audit.txt --no-deps --disable-pip
+          # One advisory is accepted on purpose, with its reason and a review date in
+          # docs/security.md ("Accepted dependency risks"); a test fails if that list drifts.
+          uv tool run pip-audit==2.10.1 -r requirements-audit.txt --no-deps --disable-pip \
+            --ignore-vuln GHSA-rr9w-vmjp-9cg9

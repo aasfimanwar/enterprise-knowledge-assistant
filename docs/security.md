@@ -62,6 +62,19 @@ control names the test that proves it. Where the honest answer is "not covered",
 - **No real identity provider is wired up yet.** Sign-in works against any OIDC issuer; none is
   configured for a public demo (ADR-029).
 
+## Accepted dependency risks
+
+The weekly audit fails on any known vulnerability in the locked packages, except those listed here
+with a reason. A test fails if the workflow ignores an advisory that is not written down here, if
+our code starts using the affected package, or when the review date passes.
+
+| Advisory | Package | Why it is accepted | Review by |
+|---|---|---|---|
+| GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940) | pillow 13.0.0 | A crafted TIFF can crash an application that runs `ImageMath` integer division or modulo on it. Pillow arrives only through `fastembed`, which uses it for image models; this project embeds text, imports no image code (a test checks), and parses no TIFF. No fixed release existed on 2026-12-24. | Review by: 2027-03-01 |
+
+Fixed instead of accepted: `filelock` (30 advisories, upgraded 2026-12-20) and `pypdf` 7.1.1
+(GHSA-vxwm-8m4v-3m2w, a PDF that exhausts memory; upgraded to 7.4.2 on 2026-12-24).
+
 ## Reporting a problem
 
 See `SECURITY.md`.

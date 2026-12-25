@@ -36,6 +36,23 @@ log = logging.getLogger(__name__)
 #: Bump when the stored payload shape changes, to force a re-index.
 # 2: the keyword (FTS5) index was added; changing it re-indexes every document once.
 INGEST_SCHEMA_VERSION = 2
+#: The libraries whose output becomes indexed text. Upgrading one can change what is extracted
+#: from a file whose bytes have not changed, so their versions are part of the change fingerprint.
+PARSER_LIBRARIES = ("pypdf", "defusedxml")
+
+
+def parser_fingerprint() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+
+    parts = []
+    for name in PARSER_LIBRARIES:
+        try:
+            parts.append(f"{name}=={version(name)}")
+        except PackageNotFoundError:
+            parts.append(f"{name}==unknown")
+    return ",".join(parts)
+
+
 EMBED_BATCH = 64
 NEAR_DUPLICATE_MAX_DISTANCE = 3
 
@@ -75,6 +92,7 @@ def _meta_hash(
     data["_chunking"] = cfg.fingerprint
     data["_embedder"] = embedder_model
     data["_schema"] = INGEST_SCHEMA_VERSION
+    data["_parsers"] = parser_fingerprint()
     if sanitiser_fingerprint:  # absent, so that an unsanitised index keeps its old hashes
         data["_sanitiser"] = sanitiser_fingerprint
     return sha256_hex(json.dumps(data, sort_keys=True).encode())

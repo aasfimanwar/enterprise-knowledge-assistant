@@ -930,3 +930,11 @@ a free tier that may include use for product improvement, so use the synthetic c
 Anyone holding a token can spend the shared model quota; the per-user limit and short lifetimes are
 the only brakes.
 
+**Addendum to ADR-028 (2026-12-24): parser versions are part of the change fingerprint.** Upgrading
+`pypdf` to fix an advisory showed that a library upgrade could leave the index holding text
+extracted by the old version, since a file's bytes had not changed. The versions of the two
+parsing libraries (`pypdf`, `defusedxml`) now feed each document's change hash, so upgrading one
+re-indexes everything once. A test checks it. Record generation evaluations after the index has
+settled: any later re-index that changes passage text changes the model requests and leaves the
+recordings stale.
+
