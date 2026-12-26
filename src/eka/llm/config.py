@@ -27,6 +27,8 @@ class LLMConfig(BaseModel):
     generator: ModelRole
     judge: ModelRole
     requests_per_day: dict[str, int]
+    #: Optional. Spaces live calls so a long recording stays under a per-minute limit.
+    requests_per_minute: dict[str, int] = {}
 
     def check_judge_separation(self) -> None:
         if self.generator.family == self.judge.family:

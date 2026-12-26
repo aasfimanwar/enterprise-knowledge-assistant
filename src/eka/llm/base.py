@@ -17,9 +17,11 @@ class LLMError(Exception):
 class RateLimitedError(LLMError):
     """The provider answered 429 (or the quota is exhausted)."""
 
-    def __init__(self, message: str, retry_after: float | None = None) -> None:
+    def __init__(self, message: str, retry_after: float | None = None, daily: bool = False) -> None:
         super().__init__(message)
         self.retry_after = retry_after
+        #: True when the provider said the per-day quota is spent: waiting a minute will not help.
+        self.daily = daily
 
 
 class BudgetExceededError(LLMError):

@@ -5,6 +5,7 @@ provider's real one to leave room for the reset-time difference."""
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -75,5 +76,44 @@ class BudgetedClient:
         if stream is None:
             raise LLMError(f"{self._inner.provider} cannot stream")
         self._budget.reserve(self._inner.provider)
+        pieces: Iterator[str] = stream(request)
+        return pieces
+
+
+class PacedClient:
+    """Spaces calls to one provider at least ``60 / per_minute`` seconds apart."""
+
+    def __init__(
+        self,
+        inner: LLMClient,
+        per_minute: int,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._inner = inner
+        self._gap = 60.0 / per_minute
+        self._sleep = sleep
+        self._clock = clock
+        self._last: float | None = None
+
+    @property
+    def provider(self) -> str:
+        return self._inner.provider
+
+    def _wait(self) -> None:
+        now = self._clock()
+        if self._last is not None and now - self._last < self._gap:
+            self._sleep(self._gap - (now - self._last))
+        self._last = self._clock()
+
+    def complete(self, request: LLMRequest) -> LLMResponse:
+        self._wait()
+        return self._inner.complete(request)
+
+    def stream(self, request: LLMRequest) -> Iterator[str]:
+        stream = getattr(self._inner, "stream", None)
+        if stream is None:
+            raise LLMError(f"{self._inner.provider} cannot stream")
+        self._wait()
         pieces: Iterator[str] = stream(request)
         return pieces

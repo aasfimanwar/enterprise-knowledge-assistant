@@ -230,3 +230,85 @@ def test_live_transports_identify_themselves(
     agent = sent[0].get_header("User-agent")
     assert agent is not None
     assert agent.startswith("enterprise-knowledge-assistant/")
+
+
+def _transport_with_bodies(
+    replies: list[tuple[int, dict[str, str], bytes]],
+) -> tuple[object, list[int]]:
+    calls: list[int] = []
+    queue = list(replies)
+
+    def transport(
+        url: str, headers: dict[str, str], body: bytes, timeout: float
+    ) -> tuple[int, dict[str, str], bytes]:
+        calls.append(1)
+        return queue.pop(0)
+
+    return transport, calls
+
+
+_OK: tuple[int, dict[str, str], bytes] = (
+    200,
+    {},
+    json.dumps({"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}).encode(),
+)
+
+
+def test_a_per_minute_limit_waits_the_delay_the_provider_names_in_its_body() -> None:
+    body = b'{"error": {"details": [{"retryDelay": "47s"}]}}'
+    transport, calls = _transport_with_bodies([(429, {}, body), _OK])
+    sleeps: list[float] = []
+    client = GeminiClient(SecretStr("k"), transport, sleep=sleeps.append)  # type: ignore[arg-type]
+    assert client.complete(req()).text == "ok"
+    assert sleeps == [47.0] and len(calls) == 2
+
+
+def test_an_enormous_delay_is_capped_rather_than_slept_through() -> None:
+    body = b'{"retryDelay": "3600s"}'
+    transport, _ = _transport_with_bodies([(429, {}, body), _OK])
+    sleeps: list[float] = []
+    GeminiClient(SecretStr("k"), transport, sleep=sleeps.append).complete(req())  # type: ignore[arg-type]
+    assert sleeps == [90.0]
+
+
+def test_a_spent_daily_quota_stops_at_once_and_says_so() -> None:
+    body = b'{"error": {"message": "Quota exceeded for GenerateRequestsPerDayPerProjectPerModel"}}'
+    transport, calls = _transport_with_bodies([(429, {}, body)])
+    client = GeminiClient(SecretStr("topsecret"), transport, sleep=lambda s: None)  # type: ignore[arg-type]
+    with pytest.raises(RateLimitedError, match="daily quota") as info:
+        client.complete(req())
+    assert info.value.daily and len(calls) == 1  # no pointless retries
+    assert "topsecret" not in str(info.value)
+
+
+def test_a_429_that_never_clears_reports_what_the_provider_said() -> None:
+    body = b'{"error": {"message": "Resource exhausted: per-minute tokens"}}'
+    transport, _ = _transport_with_bodies([(429, {}, body)] * 3)
+    client = GeminiClient(SecretStr("k"), transport, sleep=lambda s: None)  # type: ignore[arg-type]
+    with pytest.raises(RateLimitedError, match="per-minute tokens") as info:
+        client.complete(req())
+    assert not info.value.daily
+
+
+def test_paced_calls_are_spaced_and_the_first_is_not_delayed() -> None:
+    from eka.llm.budget import PacedClient
+
+    now = {"t": 100.0}
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now["t"] += seconds
+
+    fake = FakeClient(lambda r: "x")
+    paced = PacedClient(fake, per_minute=10, sleep=sleep, clock=lambda: now["t"])
+    paced.complete(req("1"))
+    paced.complete(req("2"))
+    now["t"] += 2.0  # two seconds of other work between calls
+    paced.complete(req("3"))
+    assert sleeps == [6.0, 4.0] and fake.calls == 3
+
+
+def test_the_committed_config_paces_both_providers() -> None:
+    config = load_llm_config()
+    assert config.requests_per_minute["gemini"] > 0 and config.requests_per_minute["groq"] > 0

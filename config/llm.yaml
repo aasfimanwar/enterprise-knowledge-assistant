@@ -21,6 +21,12 @@ judge:
   # A reasoning model: its hidden reasoning counts against this limit, so 300 could leave no answer.
   max_tokens: 1500
 # Local daily counter (UTC day). Keep these below the real limits shown in each console.
+# Spaces live calls so a long recording stays under a per-minute limit (the free tiers have both
+# per-minute and per-day limits, and a 429 can mean either). These are cautious guesses, not the
+# providers' published numbers: read your real quota in AI Studio and the Groq console and tune.
+requests_per_minute:
+  gemini: 10
+  groq: 10
 requests_per_day:
   gemini: 150
   groq: 500

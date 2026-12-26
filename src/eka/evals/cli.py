@@ -23,7 +23,7 @@ from eka.generation.threshold import (
 )
 from eka.ingestion.state import StateDb
 from eka.llm.base import BudgetExceededError, LLMClient, LLMError, RateLimitedError, ReplayMissError
-from eka.llm.budget import BudgetedClient, RequestBudget
+from eka.llm.budget import BudgetedClient, PacedClient, RequestBudget
 from eka.llm.config import LLM_CONFIG, ModelRole, load_llm_config
 from eka.llm.factory import MissingKeyError, live_client
 from eka.llm.record_replay import RecordReplayClient
@@ -363,6 +363,19 @@ def cmd_eval(args: argparse.Namespace) -> int:
         state.close()
 
 
+def _paced(client: LLMClient, llm: Any) -> LLMClient:
+    """Space this provider's live calls if config/llm.yaml sets requests_per_minute for it."""
+    per_minute = llm.requests_per_minute.get(client.provider)
+    return PacedClient(client, per_minute) if per_minute else client
+
+
+def _recordings(cassette: Path) -> int:
+    try:
+        return sum(1 for line in cassette.read_text(encoding="utf-8").splitlines() if line.strip())
+    except OSError:
+        return 0
+
+
 def _generation(
     args: argparse.Namespace,
     cases: list[gold.GoldenCase],
@@ -379,8 +392,8 @@ def _generation(
     live_judge: LLMClient | None = None
     if args.mode != "replay":
         budget = RequestBudget(args.data_dir / "llm_budget.json", llm.requests_per_day)
-        live_gen = BudgetedClient(_live_client(llm.generator, settings), budget)
-        live_judge = BudgetedClient(_live_client(llm.judge, settings), budget)
+        live_gen = BudgetedClient(_paced(_live_client(llm.generator, settings), llm), budget)
+        live_judge = BudgetedClient(_paced(_live_client(llm.judge, settings), llm), budget)
     answerer: GroundedAnswerer | None = None
     if args.answerer == "grounded":
         tau: float | None = None
@@ -420,8 +433,16 @@ def _generation(
         print(f"FAIL: {exc}", file=sys.stderr)
         return EXIT_REPLAY_MISS
     except (BudgetExceededError, RateLimitedError) as exc:
+        spent = isinstance(exc, BudgetExceededError) or getattr(exc, "daily", False)
+        advice = (
+            "A daily limit is used up: run the same command again after 00:00 UTC."
+            if spent
+            else "A per-minute limit was hit: wait a minute and run the same command again, or "
+            "lower requests_per_minute in config/llm.yaml."
+        )
         print(
-            f"STOPPED: {exc}\nRecorded calls are kept; re-run the same command to resume.",
+            f"STOPPED: {exc}\n{advice}\nRecorded calls are kept (the cassette holds "
+            f"{_recordings(args.cassette)} so far); re-running resumes where this stopped.",
             file=sys.stderr,
         )
         return EXIT_LIMIT

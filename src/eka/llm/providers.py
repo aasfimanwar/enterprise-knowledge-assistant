@@ -8,6 +8,7 @@ API keys are sent in headers only; they are never part of a request key or a rec
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -73,6 +74,27 @@ def urllib_stream_transport(
             resp.close()
 
     return resp.status, dict(resp.headers.items()), lines()
+
+
+_RETRY_DELAY_BODY = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')
+_DAILY = re.compile(r"per\s?day|perday|daily", re.IGNORECASE)
+MAX_WAIT_S = 90.0
+
+
+def _excerpt(data: bytes, limit: int = 300) -> str:
+    """The start of an error body, on one line. Provider error bodies name the quota that was hit;
+    they never contain our key (it travels only in a request header)."""
+    return " ".join(data.decode("utf-8", "replace").split())[:limit]
+
+
+def _throttle_wait(headers: dict[str, str], body: bytes) -> float | None:
+    """How long the provider says to wait: its Retry-After header, else the retryDelay in the body
+    (Gemini puts it there)."""
+    header = _retry_after(headers)
+    if header is not None:
+        return header
+    match = _RETRY_DELAY_BODY.search(body.decode("utf-8", "replace"))
+    return float(match.group(1)) if match else None
 
 
 def _retry_after(headers: dict[str, str]) -> float | None:
@@ -142,15 +164,16 @@ def _post_json(
     for attempt in range(1, MAX_ATTEMPTS + 1):
         status, resp_headers, data = transport(url, headers, body, timeout)
         if status == 429:
-            lowered = {k.lower(): v for k, v in resp_headers.items()}
-            try:
-                retry_after = float(lowered.get("retry-after", ""))
-            except ValueError:
-                retry_after = None
+            retry_after = _throttle_wait(resp_headers, data)
+            detail = _excerpt(data)
+            if _DAILY.search(detail):
+                # Retrying a spent daily quota only burns time; say so and stop.
+                raise RateLimitedError(f"daily quota is used up: {detail}", retry_after, daily=True)
             if attempt < MAX_ATTEMPTS:
-                sleep(min(retry_after if retry_after is not None else 2.0**attempt, 60.0))
+                wait = retry_after if retry_after is not None else 2.0**attempt
+                sleep(min(wait, MAX_WAIT_S))
                 continue
-            raise RateLimitedError("provider returned 429 after retries", retry_after)
+            raise RateLimitedError(f"provider returned 429 after retries: {detail}", retry_after)
         if status >= 500 and attempt < MAX_ATTEMPTS:
             sleep(2.0**attempt)
             continue
