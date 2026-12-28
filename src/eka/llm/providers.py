@@ -77,8 +77,18 @@ def urllib_stream_transport(
 
 
 _RETRY_DELAY_BODY = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')
+_TRY_AGAIN = re.compile(
+    r"try again in\s+(?:(\d+)h)?\s*(?:(\d+)m(?!s))?\s*(?:(\d+(?:\.\d+)?)s)?", re.IGNORECASE
+)
 _DAILY = re.compile(r"per\s?day|perday|daily", re.IGNORECASE)
 MAX_WAIT_S = 90.0
+
+
+def _pretty(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    if seconds < 90:
+        return f"{round(seconds)} seconds"
+    return f"about {minutes} minutes" if minutes < 120 else f"about {round(minutes / 60)} hours"
 
 
 def _excerpt(data: bytes, limit: int = 300) -> str:
@@ -93,8 +103,15 @@ def _throttle_wait(headers: dict[str, str], body: bytes) -> float | None:
     header = _retry_after(headers)
     if header is not None:
         return header
-    match = _RETRY_DELAY_BODY.search(body.decode("utf-8", "replace"))
-    return float(match.group(1)) if match else None
+    text = body.decode("utf-8", "replace")
+    match = _RETRY_DELAY_BODY.search(text)
+    if match:
+        return float(match.group(1))
+    spoken = _TRY_AGAIN.search(text)  # Groq writes it in words: "Please try again in 14m24s."
+    if spoken and any(spoken.groups()):
+        hours, minutes, seconds = (float(g) if g else 0.0 for g in spoken.groups())
+        return hours * 3600 + minutes * 60 + seconds
+    return None
 
 
 def _retry_after(headers: dict[str, str]) -> float | None:
@@ -168,7 +185,14 @@ def _post_json(
             detail = _excerpt(data)
             if _DAILY.search(detail):
                 # Retrying a spent daily quota only burns time; say so and stop.
-                raise RateLimitedError(f"daily quota is used up: {detail}", retry_after, daily=True)
+                when = (
+                    f" (the provider says to try again in {_pretty(retry_after)})"
+                    if retry_after
+                    else ""
+                )
+                raise RateLimitedError(
+                    f"daily quota is used up{when}: {detail}", retry_after, daily=True
+                )
             if attempt < MAX_ATTEMPTS:
                 wait = retry_after if retry_after is not None else 2.0**attempt
                 sleep(min(wait, MAX_WAIT_S))

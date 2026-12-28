@@ -27,6 +27,9 @@ judge:
 requests_per_minute:
   gemini: 10
   groq: 10
+# Groq's free tier allows 100 requests a day for openai/gpt-oss-120b (its own error message said
+# "Limit 100", 2026-12-26), and its window rolls instead of resetting at midnight. Gemini's figure
+# is still a guess: read it in AI Studio.
 requests_per_day:
   gemini: 150
-  groq: 500
+  groq: 100

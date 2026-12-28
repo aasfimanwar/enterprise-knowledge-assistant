@@ -312,3 +312,23 @@ def test_paced_calls_are_spaced_and_the_first_is_not_delayed() -> None:
 def test_the_committed_config_paces_both_providers() -> None:
     config = load_llm_config()
     assert config.requests_per_minute["gemini"] > 0 and config.requests_per_minute["groq"] > 0
+
+
+def test_groqs_spoken_retry_time_is_understood_and_a_daily_limit_says_when() -> None:
+    body = (
+        b'{"error":{"message":"Rate limit reached for model `openai/gpt-oss-120b` on requests per'
+        b' day (RPD): Limit 100, Used 100, Requested 1. Please try again in 14m24s."}}'
+    )
+    transport, calls = _transport_with_bodies([(429, {}, body)])
+    client = GroqClient(SecretStr("k"), transport, sleep=lambda s: None)  # type: ignore[arg-type]
+    with pytest.raises(RateLimitedError, match="about 14 minutes") as info:
+        client.complete(req())
+    assert info.value.daily and info.value.retry_after == 14 * 60 + 24 and len(calls) == 1
+
+
+def test_spoken_delays_in_hours_and_seconds() -> None:
+    from eka.llm.providers import _throttle_wait
+
+    assert _throttle_wait({}, b"Please try again in 1h2m3.5s.") == 3723.5
+    assert _throttle_wait({}, b"Please try again in 850ms.") is None  # milliseconds: not parsed
+    assert _throttle_wait({}, b"try again in 7s") == 7.0

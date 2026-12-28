@@ -434,8 +434,13 @@ def _generation(
         return EXIT_REPLAY_MISS
     except (BudgetExceededError, RateLimitedError) as exc:
         spent = isinstance(exc, BudgetExceededError) or getattr(exc, "daily", False)
+        wait = getattr(exc, "retry_after", None)
         advice = (
-            "A daily limit is used up: run the same command again after 00:00 UTC."
+            "A daily limit is used up. Some providers' daily windows roll, so capacity comes "
+            "back gradually: run the same command again in about "
+            f"{max(1, round(wait / 60))} minutes, or tomorrow, and it resumes."
+            if spent and wait
+            else "A daily limit is used up: run the same command again tomorrow (after 00:00 UTC)."
             if spent
             else "A per-minute limit was hit: wait a minute and run the same command again, or "
             "lower requests_per_minute in config/llm.yaml."

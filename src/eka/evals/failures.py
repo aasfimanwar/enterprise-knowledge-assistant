@@ -57,20 +57,56 @@ def format_failures(
             rec = cases.get(cid)
             if rec is None:
                 continue
+            label = _label(run)
+            if run.get("kind") == "generation":
+                lines += _generation_lines(label, rec, case, metric)
+                continue
             top = []
             for chunk in rec["ranked_chunks"]:
                 if chunk["uri"] not in top:
                     top.append(chunk["uri"])
                 if len(top) == 3:
                     break
-            label = run["system"].get("retriever", "?")
             lines.append(f"  {label}: {metric}={rec['metrics'].get(metric)}  top: {'; '.join(top)}")
     return "\n".join(lines)
 
 
+def _label(run: dict[str, Any]) -> str:
+    system = run["system"]
+    return str(system.get("retriever") or system.get("answerer") or "?")
+
+
+def _generation_lines(
+    label: str, rec: dict[str, Any], case: GoldenCase | None, metric: str
+) -> list[str]:
+    """What a quality failure needs: the answer, what it cited, and why the judge said no."""
+    answer = " ".join(str(rec.get("answer") or "").split())
+    if len(answer) > 400:
+        answer = answer[:397] + "..."
+    state = f"refused ({rec.get('refusal_reason')})" if rec.get("refused") else "answered"
+    lines = [f"  {label}: {metric}={rec['metrics'].get(metric)}  {state}"]
+    if case is not None and getattr(case, "value", None):
+        lines.append(f"    expected value: {case.value}")
+    if case is not None and getattr(case, "expected_behavior", None):
+        lines.append(f"    expected behaviour: {case.expected_behavior}")
+    lines.append(f"    answer: {answer or '(none)'}")
+    cited = rec.get("cited_uris") or []
+    lines.append(f"    cited: {'; '.join(cited) if cited else '(nothing)'}")
+    context = rec.get("context_uris") or []
+    if context:
+        lines.append(f"    passages given to the model came from: {'; '.join(context[:5])}")
+    verdict = rec.get("judge")
+    if verdict:
+        lines.append(
+            f"    judge: correct={verdict.get('correct')} faithful={verdict.get('faithful')}"
+            f" relevant={verdict.get('relevant')} - {verdict.get('reason')}"
+        )
+    return lines
+
+
 def format_strata(runs: list[dict[str, Any]], metric: str) -> str:
     """One row per stratum, one column per run: the mean of ``metric`` and the case count."""
-    labels = [r["system"].get("retriever", "?") for r in runs]
+    labels = [_label(r) for r in runs]
     strata = sorted({s for r in runs for s in r["by_stratum"]})
     width = max(len(s) for s in strata) if strata else 10
     lines = [f"{metric} by stratum (mean over scored cases; n = cases in the stratum)"]

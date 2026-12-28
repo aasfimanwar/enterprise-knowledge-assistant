@@ -171,6 +171,17 @@ appear in this file. LITE and FULL profile results are kept in separate tables a
 - Peak memory: 357 MiB
 - Notes: dev split only; intervals are bootstrap 95%. Strata with fewer than 10 cases (access_allowed, access_denied, adversarial, ambiguous, conflict, expired, injection, multi_hop, table_lookup, unanswerable) are too small to claim differences.
 
+### generation-lite-dev-20261227-190354-781dee8e9a (2026-12-27)
+- Git SHA: 6f12d630dd5a
+- Profile: LITE
+- Config hash: 781dee8e9a (embedder=BAAI/bge-small-en-v1.5)
+- Dataset: golden-8538c6a5ba80, split dev (157 cases)
+- Generation: faithful 0.883 [0.828, 0.938] (n=128), relevant 1.000 [1.000, 1.000] (n=128), answer_correct 0.847 [0.790, 0.904] (n=157), citation_precision 0.871 [0.829, 0.908] (n=128), has_citation 1.000 [1.000, 1.000] (n=128), value_match 0.903 [0.841, 0.947] (n=113), correct_refusal 1.000 [1.000, 1.000] (n=20), over_refusal 0.066 [0.029, 0.109] (n=137)
+- Judge: NOT calibrated: no human comparison yet, so judge metrics are unvalidated.
+- Tokens (shadow cost not priced yet): 160227 in, 3929 out; judge parse failures: 0
+- Peak memory: 347 MiB
+- Notes: dev split only; intervals are bootstrap 95%. Strata with fewer than 10 cases (access_allowed, access_denied, adversarial, ambiguous, conflict, expired, injection, multi_hop, table_lookup, unanswerable) are too small to claim differences.
+
 
 ## FULL runs
 
