@@ -293,7 +293,16 @@ def _policy_items(
     ]
     if banner:
         items.append(w.p(banner))
-    items += [w.h1("Purpose"), w.p(topic.intro)]
+
+    def for_scope(text: str) -> str:
+        """Topic sentences are written for the UK; a US variant must not say it is."""
+        if scope != "US employees":
+            return text
+        return text.replace("UK-based employees", "US-based employees").replace(
+            "UK employees", "US employees"
+        )
+
+    items += [w.h1("Purpose"), w.p(for_scope(topic.intro))]
     seen: list[str] = []
     for slot in topic.slots:
         if slot.section not in seen:
@@ -302,7 +311,7 @@ def _policy_items(
         items.append(w.h1(section))
         for slot in topic.slots:
             if slot.section == section:
-                items.append(w.p(slot.sentence.format(v=values[slot.key])))
+                items.append(w.p(for_scope(slot.sentence.format(v=values[slot.key]))))
     if topic.table:
         rows = [list(topic.table.header)] + [
             [label, values[f"table:{label}"]] for label, _ in topic.table.rows
