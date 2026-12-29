@@ -35,3 +35,4 @@ instruction, without the usual approval step between them; their status lines sa
 | ADR-027 | Audit trail, metrics, tracing and cost estimates | Built, not yet approved |
 | ADR-028 | Sanitising documents and answers | Built, not yet approved |
 | ADR-029 | Demo hosting and sign-in | Proposed, awaiting your decision |
+| ADR-030 | Context expansion before generation | Built, not yet approved |
