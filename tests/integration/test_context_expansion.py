@@ -38,7 +38,7 @@ def test_a_who_question_gets_the_directory(stack: Stack, directory: Directory) -
     ]
     passages = expand_context(retriever, WHO, who, first)
     assert len(passages) <= LIMIT
-    assert any(c.uri.endswith("org-directory.md") for c in passages)
+    assert any("Marcus Webb" in c.text for c in passages)
 
 
 def test_a_policy_brings_its_other_region(stack: Stack, directory: Directory) -> None:

@@ -18,7 +18,7 @@ LIMIT = 5  # the number of passages the answerer reads
 SEARCH_DEPTH = 10
 MAX_EXTRA = 2
 DIRECTORY_STEM = "org-directory"
-DIRECTORY_QUERY = "Who's who: current role holders, role, name, department"
+DIRECTORY_QUERY = "Who's who: Role | Name | Department"
 US_SUFFIX = " (US)"
 # Titles of the pages that restate a policy.
 _DERIVED = re.compile(r"^Reminder: |: frequently asked questions$|: quick reference$| at a glance$")
@@ -27,8 +27,9 @@ _WHO = re.compile(r"\b(?:who|whom|whose)\b", re.IGNORECASE)
 _NAMES_A_REGION = re.compile(r"\b(?:UK|US|USA|United Kingdom|United States)\b")
 
 
-def _is_directory(chunk: RetrievedChunk) -> bool:
-    return chunk.uri.rsplit("/", 1)[-1].startswith(DIRECTORY_STEM)
+def _lists_the_names(chunk: RetrievedChunk) -> bool:
+    """The directory's table. Its introduction is a separate chunk that names nobody."""
+    return chunk.uri.rsplit("/", 1)[-1].startswith(DIRECTORY_STEM) and " | " in chunk.text
 
 
 def expand_context(
@@ -47,8 +48,8 @@ def expand_context(
         found: list[RetrievedChunk] = retriever.retrieve(query, principals, SEARCH_DEPTH).chunks
         return found
 
-    if _WHO.search(question) and not any(_is_directory(c) for c in top):
-        extra += [c for c in search(DIRECTORY_QUERY) if _is_directory(c)][:1]
+    if _WHO.search(question) and not any(_lists_the_names(c) for c in top):
+        extra += [c for c in search(DIRECTORY_QUERY) if _lists_the_names(c)][:1]
 
     if not _NAMES_A_REGION.search(question):
         titles = {c.title for c in top}
