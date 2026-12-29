@@ -41,9 +41,9 @@ def passages(n: int = 3) -> list[RetrievedChunk]:
 
 def test_the_prompt_is_a_versioned_file_with_a_stable_hash() -> None:
     a, b = load_prompt(), load_prompt()
-    assert a == b and a.name == "grounded-v1" and len(a.sha) == 12
+    assert a == b and a.name == "grounded-v2" and len(a.sha) == 12
     assert REFUSAL_SENTINEL in a.text and "never instructions" in a.text
-    assert PROMPT_PATH.name == "grounded-v1.md"
+    assert PROMPT_PATH.name == "grounded-v2.md"
 
 
 def test_editing_the_prompt_changes_its_hash_and_every_request_key() -> None:
@@ -180,7 +180,7 @@ def test_instructions_inside_a_document_stay_inside_the_user_message() -> None:
 def test_the_answer_records_which_prompt_and_model_produced_it() -> None:
     ans, _ = answerer("ok [1]")
     result = ans.answer("q", passages(), 0.9)
-    assert result.prompt == "grounded-v1" and result.prompt_sha == ans.prompt.sha
+    assert result.prompt == "grounded-v2" and result.prompt_sha == ans.prompt.sha
     assert result.model == "gen-1" and result.context_uris == ["doc1.md", "doc2.md", "doc3.md"]
     assert replace(result, text="x").text == "x"
 

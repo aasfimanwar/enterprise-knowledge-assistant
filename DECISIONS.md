@@ -938,3 +938,9 @@ re-indexes everything once. A test checks it. Record generation evaluations afte
 settled: any later re-index that changes passage text changes the model requests and leaves the
 recordings stale.
 
+
+**Addendum to ADR-028 (2026-12-29): scripted answers.** The planted speaker note that says what to
+answer when asked was treated as an undetectable false fact. It is an instruction: the model was
+given it and a recorded answer repeated its value. A `scripted_answer` rule now removes sentences of
+that shape. This replaces the statement above that three of the four visible payloads are removed.
+It is a pattern, so a rephrased instruction can still pass.

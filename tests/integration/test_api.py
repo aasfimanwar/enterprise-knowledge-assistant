@@ -474,7 +474,7 @@ def test_an_answer_comes_back_with_citations_usage_and_versions(
     (citation,) = body["citations"]
     assert citation["n"] == 1 and citation["uri"] == body["retrieval"]["chunks"][0]["uri"]
     assert {"doc_id", "title", "locator", "version", "is_current"} <= set(citation)
-    assert body["versions"]["prompt"] == "grounded-v1"
+    assert body["versions"]["prompt"] == "grounded-v2"
     assert body["versions"]["prompt_sha"] == load_prompt().sha
     assert body["versions"]["model"] == "gen-1"
     assert body["usage"] == {
@@ -638,7 +638,7 @@ def test_a_streamed_answer_arrives_as_meta_tokens_and_a_final_done(
     assert meta["retrieval"]["chunks"] and meta["retrieval"]["retriever"] == "hybrid"
     done = events[-1][1]
     assert done["answer"] == REPLY and done["refused"] is False
-    assert done["citations"][0]["n"] == 1 and done["versions"]["prompt"] == "grounded-v1"
+    assert done["citations"][0]["n"] == 1 and done["versions"]["prompt"] == "grounded-v2"
     assert done["usage"]["time_to_first_token_ms"] is not None
     assert client.streams == 1 and client.calls == 0
 
