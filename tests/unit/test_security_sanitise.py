@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from eka.security.injection import RULES, neutralise
 from eka.security.invisible import strip_invisible
 from eka.security.output import AnswerCleaner
-from eka.security.policy import load_security_policy
+from eka.security.policy import RULES_VERSION, load_security_policy
 from eka.security.redact import Redactor, marker
 
 POLICY = load_security_policy()
@@ -205,3 +207,11 @@ def test_a_plain_answer_passes_through_untouched() -> None:
 def test_an_answer_cannot_smuggle_hidden_text_to_a_reader() -> None:
     out, changed = clean("Fine\u200b answer\U000e0041.")
     assert changed and out == "Fine answer."
+
+
+def test_changing_a_rule_requires_a_new_rules_version() -> None:
+    """The version is what makes ingest redo every document. A rule added without raising it left
+    the text the rule should remove in the index."""
+    patterns = "\n".join(f"{name}={rule.pattern}" for name, rule in sorted(RULES.items()))
+    digest = hashlib.sha256(patterns.encode()).hexdigest()[:12]
+    assert (RULES_VERSION, digest) == ("2", "51959dd78df3")

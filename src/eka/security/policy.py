@@ -15,7 +15,7 @@ from eka.config import PROFILES_DIR
 SECURITY_CONFIG = PROFILES_DIR.parent / "security.yaml"
 Kind = Literal["email", "phone", "national_insurance", "date_of_birth", "iban", "card"]
 #: Bump when the code behind a rule changes without the configuration changing.
-RULES_VERSION = "1"
+RULES_VERSION = "2"
 
 
 class RedactionPolicy(BaseModel):
