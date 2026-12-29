@@ -1,0 +1,20 @@
+{
+ "correct": {
+  "agreement": 0.8571428571428571,
+  "judge_no_human_yes": 0,
+  "judge_yes_human_no": 3,
+  "kappa": 0.6399999999999999,
+  "n": 21
+ },
+ "faithful": {
+  "agreement": 0.9523809523809523,
+  "judge_no_human_yes": 1,
+  "judge_yes_human_no": 0,
+  "kappa": 0.0,
+  "n": 21
+ },
+ "judge_model": "openai/gpt-oss-120b",
+ "judge_prompt": "judge-v0",
+ "n_note": "30 cases give wide intervals; agreement is indicative, not precise",
+ "run": "generation-lite-dev-20261227-190354-781dee8e9a"
+}
