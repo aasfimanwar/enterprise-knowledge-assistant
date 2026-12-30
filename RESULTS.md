@@ -183,6 +183,27 @@ appear in this file. LITE and FULL profile results are kept in separate tables a
 - Notes: dev split only; intervals are bootstrap 95%. Strata with fewer than 10 cases (access_allowed, access_denied, adversarial, ambiguous, conflict, expired, injection, multi_hop, table_lookup, unanswerable) are too small to claim differences.
 
 
+### generation-lite-dev-20261230-000734-13561ba589 (2026-12-30)
+- Profile: LITE
+- Dataset: golden-8538c6a5ba80, split dev (157 cases)
+- Generation (grounded-v2, context expansion): faithful 0.960 [0.928, 0.992] (n=126), relevant 1.000 (n=126), answer_correct 0.854 [0.796, 0.904] (n=157), citation_precision 0.862 [0.824, 0.897] (n=126), value_match 0.912 [0.858, 0.956] (n=113), conflict_correct 0.800 [0.657, 0.914] (n=35), correct_refusal 1.000 (n=20), over_refusal 0.080 [0.036, 0.131] (n=137), leaks 0
+- Judge: openai/gpt-oss-120b, judge-v0, not validated against a human.
+
+### retrieval-lite-test-20261230-004616-7a2aec1b51 (2026-12-30)
+- Profile: LITE, config 7a2aec1b51 (hybrid)
+- Dataset: golden-8538c6a5ba80, split test (65 cases), locked until the system was frozen
+- Retrieval: mrr@10 0.942 [0.897, 0.982], ndcg@10 0.887 [0.846, 0.925], recall@1 0.875 [0.795, 0.946], recall@5 0.991 [0.973, 1.000], recall@10 0.991 [0.973, 1.000] (n=56)
+- Stale or conflicting document in top 5: 0.000 (n=16)
+- Access leaks: 0 cases, 0 chunks, 0 in 40 deny-sweep queries
+- Latency p50 / p95 / p99: 68.0 / 128.9 / 748.1 ms; peak memory 356 MiB
+
+### generation-lite-test-20261230-010626-13561ba589 (2026-12-30)
+- Git SHA: 0fa147f
+- Profile: LITE
+- Dataset: golden-8538c6a5ba80, split test (65 cases)
+- Generation: faithful 0.961 [0.902, 1.000] (n=51), relevant 1.000 (n=51), answer_correct 0.892 [0.815, 0.969] (n=65), citation_precision 0.851 [0.793, 0.906] (n=51), value_match 0.844 [0.733, 0.933] (n=45), conflict_correct 0.750 [0.500, 0.938] (n=16), correct_refusal 1.000 (n=9), over_refusal 0.089 [0.018, 0.179] (n=56), distractor_cited 0.000 (n=14), leaks 0
+- Judge: openai/gpt-oss-120b, judge-v0, not validated against a human.
+
 ## FULL runs
 
 No runs yet.

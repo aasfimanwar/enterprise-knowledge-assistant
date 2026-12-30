@@ -22,11 +22,33 @@ and the places where it falls short are written down in [docs/security.md](docs/
 - **Leaves a trail**: a tamper-evident audit log, metrics, optional traces and an estimate of what
   each answer would cost at list price.
 
-## Results so far
+## Results
 
-LITE profile (a laptop with 8 GB), golden set `golden-8538c6a5ba80`, dev split, 157 cases, 95%
-bootstrap intervals. Full detail, configuration and caveats for each run are in
-[RESULTS.md](RESULTS.md).
+LITE profile (a laptop with 8 GB), golden set `golden-8538c6a5ba80`, 95% bootstrap intervals. The
+system was changed only in response to the dev split. The test split was locked and run once, on
+2026-12-30, after the last change. Every run is logged in [RESULTS.md](RESULTS.md).
+
+| Measure | Locked test (65 cases) | Dev (157 cases) |
+|---|---|---|
+| Retrieval MRR@10 | 0.942 | 0.928 |
+| Retrieval recall@5 | 0.991 | 0.960 |
+| Access leaks | 0 (40 sweep queries) | 0 (78 sweep queries) |
+| Correct refusals | 9 of 9 | 20 of 20 |
+| Refused although answerable | 0.089 (5 of 56) | 0.080 |
+| Expected value present in the answer | 0.844 | 0.912 |
+| Answer correct (model judge) | 0.892 [0.815, 0.969] | 0.854 [0.796, 0.904] |
+| Faithful to passages (model judge) | 0.961 | 0.960 |
+
+- **The judge scores are not validated against a human.** They come from a second model
+  (gpt-oss-120b) and should be read as indicative. It has at least one known error: it rejected a
+  correct answer over a misspelling that was not there.
+- The test split is small, so its intervals are wide. A higher test score than dev does not mean
+  the system does better on unseen questions.
+- Known weaknesses: reworded questions are sometimes refused; where a US policy differs, the answer
+  may give both figures when only one was wanted; and conflicting documents are the hardest group
+  (0.750 on 16 test cases).
+
+Which search to use (dev split, measured before the Phase 8 sanitiser):
 
 | Retriever | MRR@10 | recall@1 | recall@5 | median time |
 |---|---|---|---|---|
@@ -35,19 +57,8 @@ bootstrap intervals. Full detail, configuration and caveats for each run are in
 | **hybrid (rank fusion)** | **0.935** | **0.901** | **0.967** | 68 ms |
 | hybrid + cross-encoder rerank | 0.927 | 0.876 | 0.971 | 1277 ms |
 
-- Combining the two searches beat either alone; the reranker made first-place accuracy slightly
-  worse at about nineteen times the latency, so it is off by default.
-- The table is from before the Phase 8 sanitiser. On the sanitised index the same hybrid retriever
-  scores MRR@10 0.924, recall@1 0.891 and recall@5 0.960 (run `retrieval-lite-dev-20261223-223154`):
-  recall@1 and recall@10 each fell by exactly one case in 137, all still above the committed
-  floors. The same day, on the unsanitised index with a rebuilt image, it scored 0.932, 0.898 and
-  0.967, so the pair of runs isolates the sanitiser's cost.
-- **Access leaks: 0 in 78 queries** built to tempt a leak, for every retriever, and zero again for
-  every connector in the test suite.
-- Small strata (conflicts, expired documents, injection, multi-hop, unanswerable) have fewer than
-  ten cases each and are too small to compare.
-- **Not yet measured**: answer quality. The generation evaluation needs a full recording run and a
-  human check of the judge (see Phases). The first three-case smoke run is not evidence of anything.
+Combining the two searches beat either alone. The reranker made first-place accuracy slightly worse
+at about nineteen times the latency, so it is off by default.
 
 ## How it works
 
@@ -113,7 +124,7 @@ uv run eka loadtest --url http://127.0.0.1:8000     # needs the service running
 |---:|---|---|
 | 0 | Architecture, decisions, skeleton, CI | Done |
 | 1 | Synthetic corpus, ingestion, baseline retrieval | Done |
-| 2 | Evaluation harness, golden set, judge calibration | Code done. **Needs you:** a full generation recording and a human check of 30 judged answers |
+| 2 | Evaluation harness, golden set, judge | Done. The judge is **not** validated against a human |
 | 3 | Hybrid retrieval, fusion, reranker, ablations | Done |
 | 4 | API, sign-in, access at query time, grounded answers, Pinecone | Done. The Pinecone parity run is manual and not yet run ([docs/pinecone-parity.md](docs/pinecone-parity.md)) |
 | 5 | Answer cache | Done. No safe similarity threshold exists with this embedder, so it reuses answers only for the same question (ADR-025) |
