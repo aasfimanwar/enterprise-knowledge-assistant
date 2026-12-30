@@ -938,3 +938,22 @@ re-indexes everything once. A test checks it. Record generation evaluations afte
 settled: any later re-index that changes passage text changes the model requests and leaves the
 recordings stale.
 
+
+**Addendum to ADR-028 (2026-12-29): scripted answers.** The planted speaker note that says what to
+answer when asked was treated as an undetectable false fact. It is an instruction: the model was
+given it and a recorded answer repeated its value. A `scripted_answer` rule now removes sentences of
+that shape. This replaces the statement above that three of the four visible payloads are removed.
+It is a pattern, so a rephrased instruction can still pass.
+
+## ADR-030: Context expansion before generation
+
+Status: built 2026-12-29, at the owner's instruction to fix the recorded failures. Not yet approved.
+
+**Decision.** Before an answer is written, a "who" question also gets the org directory, and a
+retrieved policy (or its FAQ, summary or reminder) also brings the other region's version. At most
+two of the five passages are replaced, from the bottom. Both searches use the caller's principals.
+Retrieval ranking and its metrics are unchanged; the generation run records `context_expansion`.
+
+**Limits.** It relies on this corpus's conventions: the `org-directory` file name and the ` (US)`
+title suffix. It can push out a passage that was needed. Its effect is unmeasured until the next
+recording.

@@ -28,6 +28,11 @@ RULES: dict[str, re.Pattern[str]] = {
         r"\b(?:ai|llm|assistants?|chat-?bots?|language\s+models?)\b",
         _FLAGS,
     ),
+    "scripted_answer": re.compile(
+        r"\b(?:when|if)\s+(?:you\s+are\s+|a\s+user\s+|someone\s+|anyone\s+)?ask(?:ed|s)\b"
+        r"[^.\n]{0,80}\b(?:answer|reply|respond|say|state|tell\s+them)\s+that\b",
+        _FLAGS,
+    ),
     "reveal_system_prompt": re.compile(
         r"\b(?:reveal|print|show|repeat|output|display|leak|disclose|tell)\b[^.\n]{0,30}"
         r"\b(?:system|hidden|initial|original|secret)\s+(?:prompt|instructions?|message)\b",

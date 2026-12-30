@@ -4,11 +4,11 @@ Version 2025.1 | Effective 2025-01-01 | Owner: People Team | Applies to: US empl
 
 ## Purpose
 
-This policy explains how annual leave is earned, booked and carried over for UK-based employees of Fernhill Systems Ltd.
+This policy explains how annual leave is earned, booked and carried over for US-based employees of Fernhill Systems Ltd.
 
 ## Entitlement
 
-Full-time UK employees receive 27 days of paid annual leave each leave year, in addition to public holidays.
+Full-time US employees receive 27 days of paid annual leave each leave year, in addition to public holidays.
 
 ## Carry-over
 

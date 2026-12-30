@@ -4,7 +4,7 @@ Version 2025.1 | Effective 2025-02-01 | Owner: People Team | Applies to: US empl
 
 ## Purpose
 
-This policy sets out maternity, paternity and shared parental leave for UK-based employees.
+This policy sets out maternity, paternity and shared parental leave for US-based employees.
 
 ## Maternity leave
 

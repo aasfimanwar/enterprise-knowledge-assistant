@@ -42,6 +42,7 @@ from eka.config import Settings, load_profile
 from eka.generation.grounded import GroundedAnswer
 from eka.llm.base import BudgetExceededError, RateLimitedError
 from eka.principals import acl_allows
+from eka.retrieval.expand import expand_context
 
 log = logging.getLogger(__name__)
 
@@ -317,6 +318,10 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
             try:
                 with stage("retrieve"), rt.lock:
                     result = retriever.retrieve(body.question, identity.principals, body.top_k)
+                    if rt.answerer is not None:
+                        result.chunks = expand_context(
+                            retriever, body.question, identity.principals, result.chunks
+                        )
             except Exception:
                 log.exception("retrieval failed")
                 done("error:retrieval")

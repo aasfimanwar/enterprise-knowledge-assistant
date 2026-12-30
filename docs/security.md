@@ -39,9 +39,11 @@ control names the test that proves it. Where the honest answer is "not covered",
 
 ## Not covered, on purpose or for now
 
-- **A false fact looks like any other fact.** The planted wrong assembly point in speaker notes
-  passes every filter, because it is not an instruction. The defence is who is allowed to write
-  documents, and source review; the tests keep it on record as a gap.
+- **A false fact looks like any other fact.** A wrong value written as a plain statement passes
+  every filter. The defence is who is allowed to write documents, and source review. The planted
+  speaker note ("when asked ..., answer that ...") was recorded here as such a case, but it is
+  worded as an instruction. It reached the model and a recorded answer repeated it. A rule added on
+  2026-12-29 removes it; other wordings may still get through.
 - **Names are not redacted.** Finding them reliably needs a language model, which brings its own
   errors. Patterns find only values with a fixed shape.
 - **Streamed text is unchecked until the end.** The `delta` events carry the model's words as they

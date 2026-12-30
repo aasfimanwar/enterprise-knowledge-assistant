@@ -24,6 +24,7 @@ from eka.generation.grounded import GroundedAnswerer
 from eka.llm.base import LLMClient
 from eka.llm.config import LLMConfig
 from eka.principals import Directory, principals_for
+from eka.retrieval.expand import expand_context
 from eka.sysinfo import peak_memory_mib
 
 TOP_K = 5
@@ -118,6 +119,8 @@ def run_generation_eval(
         principals = principals_for(directory.get(case.ask_as))
         result = retriever.retrieve(case.question, principals, TOP_K)
         chunks = result.chunks
+        if answerer is not None:
+            chunks = expand_context(retriever, case.question, principals, chunks)
         if answerer is not None:
             grounded = answerer.answer(case.question, chunks, result.evidence_score)
             answer = _Answered(
@@ -221,6 +224,7 @@ def run_generation_eval(
         "embedder_runtime": timer.runtime,
         "profile": profile,
         "top_k": TOP_K,
+        "context_expansion": answerer is not None,
     }
     stamp = (now or datetime.now(UTC)).strftime("%Y%m%d-%H%M%S")
     run_id = f"generation-{profile}-{split}-{stamp}-{config_hash(system)}"

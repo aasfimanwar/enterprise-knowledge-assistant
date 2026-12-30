@@ -406,7 +406,7 @@ def test_the_grounded_answerer_is_recorded_scored_and_replayed(
     gen, judge, fake_gen, _ = grounded_clients(cases, cassette)
     first = grounded_run(harness, cases, gen, judge, threshold=None)
     assert first["system"]["answerer"] == "grounded"
-    assert first["system"]["generation_prompt"] == "grounded-v1"
+    assert first["system"]["generation_prompt"] == "grounded-v2"
     assert len(first["system"]["generation_prompt_sha"]) == 12
     assert first["system"]["refusal_threshold"] is None
     assert first["generator_calls"] == fake_gen.calls > 0 and first["refused_before_model"] == 0

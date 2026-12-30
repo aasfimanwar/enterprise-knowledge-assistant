@@ -15,7 +15,7 @@ from eka.retrieval.baseline import RetrievedChunk
 from eka.security.invisible import strip_invisible
 from eka.security.output import AnswerCleaner
 
-PROMPT_NAME = "grounded-v1"
+PROMPT_NAME = "grounded-v2"
 PROMPT_PATH = Path(__file__).parent / "prompts" / f"{PROMPT_NAME}.md"
 REFUSAL_SENTINEL = "NOT_ENOUGH_EVIDENCE"
 MAX_PASSAGES = 5
