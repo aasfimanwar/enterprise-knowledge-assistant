@@ -13,3 +13,14 @@ regexes = [
   '''mock-client-secret''',
   '''mock-access-token''',
 ]
+
+# The LLM recordings identify each request by a SHA-256 of its contents, stored as "key". Those
+# hashes look like API keys to the generic rule. Only that exact shape, in that one file, is allowed.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ['''^evals/cassettes/llm\.jsonl$''']
+regexes = ['''\{"key": "[0-9a-f]{64}", "recorded_at"''']
